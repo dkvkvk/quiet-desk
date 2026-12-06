@@ -14,18 +14,24 @@ const { TRACKS, SCENES, synthesizeTrack, normalizeLevels, AmbientMixer } = globa
 const { FocusTimer } = global.QuietTimer;
 const Store = global.QuietStore;
 
-test("all six ambient tracks synthesize bounded seamless loops", () => {
+test("all six ambient tracks synthesize bounded decorrelated stereo seamless loops", () => {
   assert.equal(TRACKS.length, 6);
   for (const track of TRACKS) {
-    const samples = synthesizeTrack(track.id, 4000);
-    assert.equal(samples.length, 32000);
-    let maxAbs = 0;
-    for (let i = 0; i < samples.length; i++) {
-      assert.ok(Number.isFinite(samples[i]));
-      const abs = Math.abs(samples[i]);
-      if (abs > maxAbs) maxAbs = abs;
+    const [left, right] = synthesizeTrack(track.id, 4000, 4);
+    assert.equal(left.length, 16000);
+    assert.equal(right.length, 16000);
+    let diff = 0;
+    for (const channel of [left, right]) {
+      let maxAbs = 0;
+      for (let i = 0; i < channel.length; i++) {
+        assert.ok(Number.isFinite(channel[i]));
+        const abs = Math.abs(channel[i]);
+        if (abs > maxAbs) maxAbs = abs;
+      }
+      assert.ok(maxAbs > 0.02 && maxAbs <= 0.96, `${track.id} amplitude ${maxAbs} out of expected range`);
     }
-    assert.ok(maxAbs > 0.02 && maxAbs <= 0.98, `${track.id} amplitude ${maxAbs} out of expected range`);
+    for (let i = 0; i < 64; i++) diff += Math.abs(left[i] - right[i]);
+    assert.ok(diff > 0.01, `${track.id} L/R channels must be decorrelated stereo`);
   }
 });
 
@@ -44,17 +50,20 @@ test("AmbientMixer starts on user gesture, crossfades tracks, and stops cleanly"
   const started = [];
   const stopped = [];
   class FakeAudioContext {
-    constructor() { this.state = "running"; this.currentTime = 1; this.destination = {}; }
+    constructor() { this.state = "running"; this.currentTime = 1; this.sampleRate = 24000; this.destination = {}; }
     createGain() {
       return {
-        gain: { value: 0, setValueAtTime() {}, cancelScheduledValues() {}, linearRampToValueAtTime() {} },
+        gain: { value: 0, setValueAtTime() {}, cancelScheduledValues() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
         connect() {}, disconnect() {},
       };
     }
     createBiquadFilter() {
       return { type: "lowpass", frequency: { value: 0 }, Q: { value: 0 }, connect() {}, disconnect() {} };
     }
-    createBuffer(ch, len) { return { getChannelData: () => new Float32Array(len) }; }
+    createBuffer(ch, len) {
+      const bufs = Array.from({ length: ch }, () => new Float32Array(len));
+      return { getChannelData: (index) => bufs[index] };
+    }
     createBufferSource() {
       return {
         buffer: null, loop: false, connect() {}, disconnect() {},
