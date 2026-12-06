@@ -1,27 +1,27 @@
-// QuietDesk Studio Stereo Procedural Ambient Engine.
-// Uses stereo decorrelated Paul Kellet pink/brown noise, realistic micro-envelopes,
-// and live Web Audio LFO filter modulation. Zero external audio files; cold-start muted.
+// QuietDesk Studio Stereo Procedural Ambient Engine v2.
+// Sculpted with proper high-pass rumble removal, warm Paul Kellet pink/brown spectra,
+// purely noise-based natural wood crackles (zero sine tones), and organic stereo width.
 (function (root) {
   "use strict";
 
   const TRACKS = [
-    { id: "rain", name: "细雨落窗", desc: "立体声柔和雨幕与细碎雨滴" },
-    { id: "fire", name: "壁炉微火", desc: "深沉炉火暖流与轻柔木柴噼啪" },
-    { id: "wind", name: "林间微风", desc: "缓慢呼吸扫频的松林微风" },
-    { id: "brown", name: "书斋暖噪", desc: "丝滑低频布朗噪声，温和隔音" },
-    { id: "cafe", name: "静谧自习", desc: "温暖柔和的图书馆室内底噪" },
-    { id: "waves", name: "远岸轻浪", desc: "自然涌退的立体声海浪呼吸" },
+    { id: "rain", name: "细雨落窗", desc: "温润窗外细雨，柔和无刺耳沙声" },
+    { id: "fire", name: "壁炉微火", desc: "温暖炉火低语与自然木柴轻脆噼啪" },
+    { id: "wind", name: "林间微风", desc: "柔和宽频松林微风，缓慢呼吸起伏" },
+    { id: "brown", name: "书斋暖噪", desc: "丝滑去轰鸣布朗暖噪，温和隔绝杂音" },
+    { id: "cafe", name: "静谧自习", desc: "轻柔通透的书房空气感底噪" },
+    { id: "waves", name: "远岸轻浪", desc: "自然涌起与退潮的轻柔海浪" },
   ];
 
   const SCENES = [
-    { id: "rainy-study", name: "雨夜书斋", levels: { rain: 58, fire: 26, wind: 0, brown: 18, cafe: 0, waves: 0 } },
-    { id: "winter-hearth", name: "冬日壁炉", levels: { rain: 0, fire: 62, wind: 14, brown: 24, cafe: 0, waves: 0 } },
-    { id: "forest-calm", name: "林间独坐", levels: { rain: 22, fire: 0, wind: 52, brown: 0, cafe: 0, waves: 20 } },
-    { id: "deep-shield", name: "深度屏蔽", levels: { rain: 15, fire: 0, wind: 0, brown: 68, cafe: 24, waves: 0 } },
+    { id: "rainy-study", name: "雨夜书斋", levels: { rain: 62, fire: 28, wind: 0, brown: 16, cafe: 0, waves: 0 } },
+    { id: "winter-hearth", name: "冬日壁炉", levels: { rain: 0, fire: 65, wind: 16, brown: 22, cafe: 0, waves: 0 } },
+    { id: "forest-calm", name: "林间独坐", levels: { rain: 20, fire: 0, wind: 55, brown: 0, cafe: 0, waves: 25 } },
+    { id: "deep-shield", name: "深度屏蔽", levels: { rain: 18, fire: 0, wind: 0, brown: 68, cafe: 22, waves: 0 } },
   ];
 
   const FADE = 0.35;
-  const MAX_GAIN = 0.42;
+  const MAX_GAIN = 0.38;
   const clamp = (value) => Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
 
   function emptyLevels() {
@@ -35,7 +35,6 @@
     return out;
   }
 
-  // Deterministic PRNG for reproducible, decorrelated stereo noise channels.
   function makeRng(seed) {
     let s = seed >>> 0;
     return () => {
@@ -44,7 +43,6 @@
     };
   }
 
-  // Paul Kellet's refined pink noise filter (-3 dB/octave natural acoustic spectrum).
   function makePinkNoise(rng) {
     let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
     return () => {
@@ -61,14 +59,32 @@
     };
   }
 
-  // Leaky-integrated brown noise (-6 dB/octave warm deep spectrum, DC-safe).
-  function makeBrownNoise(rng) {
-    let last = 0;
-    return () => {
-      const white = rng() * 2 - 1;
-      last = (last + 0.022 * white) / 1.022;
-      return last * 3.1;
-    };
+  // Inline RBJ 2-pole biquad filter (lowpass / highpass / bandpass) for studio-clean sculpting.
+  function applyBiquad(input, type, freq, Q, sr) {
+    const out = new Float32Array(input.length);
+    const w0 = (2 * Math.PI * Math.min(freq, sr * 0.45)) / sr;
+    const alpha = Math.sin(w0) / (2 * Q);
+    const cosw0 = Math.cos(w0);
+    let b0, b1, b2, a0, a1, a2;
+    if (type === "lowpass") {
+      b0 = (1 - cosw0) / 2; b1 = 1 - cosw0; b2 = (1 - cosw0) / 2;
+      a0 = 1 + alpha; a1 = -2 * cosw0; a2 = 1 - alpha;
+    } else if (type === "highpass") {
+      b0 = (1 + cosw0) / 2; b1 = -(1 + cosw0); b2 = (1 + cosw0) / 2;
+      a0 = 1 + alpha; a1 = -2 * cosw0; a2 = 1 - alpha;
+    } else {
+      b0 = alpha; b1 = 0; b2 = -alpha;
+      a0 = 1 + alpha; a1 = -2 * cosw0; a2 = 1 - alpha;
+    }
+    b0 /= a0; b1 /= a0; b2 /= a0; a1 /= a0; a2 /= a0;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < input.length; i++) {
+      const x0 = input[i];
+      const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      out[i] = y0;
+      x2 = x1; x1 = x0; y2 = y1; y1 = y0;
+    }
+    return out;
   }
 
   function crossfadeLoop(data, length, overlap) {
@@ -79,91 +95,111 @@
     return data.subarray(0, length);
   }
 
-  // Synthesize a seamless 16-second stereo pair [left, right] for a track.
+  function normalizeRms(data, targetRms) {
+    let sumSq = 0;
+    for (let i = 0; i < data.length; i++) sumSq += data[i] * data[i];
+    const rms = Math.sqrt(sumSq / data.length) || 1;
+    const scale = targetRms / rms;
+    for (let i = 0; i < data.length; i++) {
+      data[i] = Math.max(-0.92, Math.min(0.92, data[i] * scale));
+    }
+    return data;
+  }
+
+  // Synthesize a seamless decorrelated stereo pair [left, right] with clean highpass/lowpass sculpting.
   function synthesizeTrack(id, rate = 32000, seconds = 14) {
     const length = Math.floor(rate * seconds);
-    const overlap = Math.floor(rate * 0.5);
+    const overlap = Math.floor(rate * 0.6);
     const total = length + overlap;
     const channels = [new Float32Array(total), new Float32Array(total)];
 
     for (let ch = 0; ch < 2; ch++) {
-      const rng = makeRng((0x717569 ^ (id.charCodeAt(0) * 19937) ^ (ch * 0x9e3779b9)) >>> 0);
+      const rng = makeRng((0x61736b ^ (id.charCodeAt(0) * 2654435761) ^ (ch * 0x9e3779b9)) >>> 0);
       const pink = makePinkNoise(rng);
-      const brown = makeBrownNoise(rng);
-      const out = channels[ch];
+      for (let w = 0; w < 256; w++) pink();
 
-      // Warm up filter state so sample 0 has zero transient.
-      for (let w = 0; w < 256; w++) { pink(); brown(); }
+      let raw = new Float32Array(total);
 
       if (id === "rain") {
-        // Velvety pink-noise rain bed + soft exponential raindrop micro-splashes.
-        let lp = 0;
-        for (let i = 0; i < total; i++) {
-          const p = pink();
-          lp += (p - lp) * 0.34;
-          out[i] = lp * 0.72 + p * 0.14;
-        }
-        const dropCount = Math.floor(seconds * 26);
-        for (let d = 0; d < dropCount; d++) {
-          const pos = Math.floor(rng() * (total - 600));
-          const dur = Math.floor(rate * (0.006 + rng() * 0.016));
-          const amp = 0.04 + rng() * 0.08;
-          let prev = 0;
+        // Gentle window rain: warm mid-band pink bed (260Hz - 1900Hz) + delicate soft patter bursts.
+        for (let i = 0; i < total; i++) raw[i] = pink();
+        let bed = applyBiquad(applyBiquad(raw, "highpass", 260, 0.7, rate), "lowpass", 1900, 0.6, rate);
+        // Add subtle, very soft raindrop patter (pure filtered noise, zero metallic highs)
+        const drops = new Float32Array(total);
+        const count = Math.floor(seconds * 38);
+        for (let d = 0; d < count; d++) {
+          const pos = Math.floor(rng() * (total - 800));
+          const dur = Math.floor(rate * (0.008 + rng() * 0.018));
+          const amp = 0.08 + rng() * 0.14;
           for (let k = 0; k < dur && pos + k < total; k++) {
-            const env = Math.exp((-4.5 * k) / dur) * Math.sin((Math.PI * k) / dur);
-            const n = (rng() * 2 - 1) * 0.6 + prev * 0.4;
-            prev = n;
-            out[pos + k] += n * env * amp;
+            const env = Math.sin((Math.PI * k) / dur) * Math.exp((-3.2 * k) / dur);
+            drops[pos + k] += (rng() * 2 - 1) * env * amp;
           }
         }
+        const softDrops = applyBiquad(applyBiquad(drops, "bandpass", 1350, 0.9, rate), "lowpass", 2400, 0.7, rate);
+        for (let i = 0; i < total; i++) raw[i] = bed[i] * 0.85 + softDrops[i] * 0.55;
+        raw = normalizeRms(raw, 0.11);
       } else if (id === "fire") {
-        // Warm low hearth rumble + natural short damped wood crackles (no harsh 1-sample pops).
-        let rumble = 0;
+        // Cozy fireplace: gentle warm flame bed (95Hz - 420Hz, zero sub-bass subway boom)
+        // + pure noise-impulse wood crackles (1.5-5ms bandpass snaps, ZERO sine tones!).
+        for (let i = 0; i < total; i++) raw[i] = pink();
+        let flame = applyBiquad(applyBiquad(raw, "highpass", 95, 0.7, rate), "lowpass", 420, 0.65, rate);
+        // Subtle organic flame flicker using slow random walk
+        let flick = 0.85;
         for (let i = 0; i < total; i++) {
-          const b = brown();
-          rumble += (b - rumble) * 0.08;
-          out[i] = rumble * 0.85 + pink() * 0.06;
+          flick += ((rng() * 2 - 1) * 0.002) + (0.85 - flick) * 0.0004;
+          flame[i] *= Math.max(0.55, Math.min(1.2, flick));
         }
-        const crackles = Math.floor(seconds * 11);
-        for (let c = 0; c < crackles; c++) {
-          const pos = Math.floor(rng() * (total - 500));
-          const dur = Math.floor(rate * (0.003 + rng() * 0.009));
-          const amp = 0.07 + rng() * 0.14;
-          const freq = (1400 + rng() * 2200) / rate;
+        const snaps = new Float32Array(total);
+        const snapCount = Math.floor(seconds * 14);
+        for (let c = 0; c < snapCount; c++) {
+          const pos = Math.floor(rng() * (total - 600));
+          const dur = Math.floor(rate * (0.0015 + rng() * 0.0045));
+          const amp = 0.25 + rng() * 0.45;
           for (let k = 0; k < dur && pos + k < total; k++) {
-            const env = Math.exp((-5.5 * k) / dur);
-            const tone = Math.sin(2 * Math.PI * freq * k) * 0.45 + (rng() * 2 - 1) * 0.55;
-            out[pos + k] += tone * env * amp;
+            const env = Math.exp((-6.0 * k) / dur);
+            snaps[pos + k] += (rng() * 2 - 1) * env * amp;
           }
         }
+        const woodSnaps = applyBiquad(applyBiquad(snaps, "highpass", 1100, 0.7, rate), "lowpass", 3600, 0.7, rate);
+        for (let i = 0; i < total; i++) raw[i] = flame[i] * 0.75 + woodSnaps[i] * 0.95;
+        raw = normalizeRms(raw, 0.10);
       } else if (id === "brown") {
-        let smooth = 0;
+        // Silky, warm, non-boomy brown noise: high-passed at 75Hz to kill mud, rolled off smoothly at 320Hz.
+        let last = 0;
         for (let i = 0; i < total; i++) {
-          const b = brown();
-          smooth += (b - smooth) * 0.14;
-          out[i] = smooth * 0.92;
+          last = (last + 0.025 * (rng() * 2 - 1)) / 1.025;
+          raw[i] = last * 3.0;
         }
+        raw = applyBiquad(applyBiquad(raw, "highpass", 75, 0.7, rate), "lowpass", 320, 0.6, rate);
+        raw = normalizeRms(raw, 0.11);
       } else if (id === "cafe") {
-        // Cozy warm room tone: gentle mid-low pink noise without artificial periodic waves.
-        let lp = 0;
-        let hp = 0;
-        for (let i = 0; i < total; i++) {
-          const p = pink();
-          lp += (p - lp) * 0.18;
-          hp += (lp - hp) * 0.015;
-          out[i] = (lp - hp * 0.5) * 0.88 + brown() * 0.18;
-        }
+        // Airy, gentle study room ambience (220Hz - 1250Hz soft mid-band, completely free of rumble or hiss).
+        for (let i = 0; i < total; i++) raw[i] = pink();
+        raw = applyBiquad(applyBiquad(raw, "highpass", 220, 0.7, rate), "lowpass", 1250, 0.6, rate);
+        raw = normalizeRms(raw, 0.09);
+      } else if (id === "wind") {
+        // Soft pine breeze: clean 180Hz - 950Hz pink noise, gently breathed by live LFO in Web Audio.
+        for (let i = 0; i < total; i++) raw[i] = pink();
+        raw = applyBiquad(applyBiquad(raw, "highpass", 180, 0.7, rate), "lowpass", 950, 0.65, rate);
+        raw = normalizeRms(raw, 0.10);
       } else {
-        // wind & waves: rich stereo pink+brown bed, shaped dynamically by live Web Audio LFOs.
+        // waves: organic ocean surf with two overlapping wave swells per loop (gentle water + airy foam wash).
+        for (let i = 0; i < total; i++) raw[i] = pink();
+        const water = applyBiquad(applyBiquad(raw, "highpass", 110, 0.7, rate), "lowpass", 520, 0.65, rate);
+        const foam = applyBiquad(applyBiquad(raw, "highpass", 420, 0.7, rate), "lowpass", 2200, 0.65, rate);
+        const phaseOffset = ch * 0.18; // subtle stereo wave arrival offset
         for (let i = 0; i < total; i++) {
-          out[i] = pink() * 0.62 + brown() * 0.38;
+          const t = (2 * Math.PI * i) / length + phaseOffset;
+          // Smooth asymmetric swell: builds up gently, washes into foam, recedes softly
+          const swell = 0.25 + 0.75 * Math.pow(0.5 - 0.5 * Math.cos(t), 1.6);
+          const foamEnv = Math.pow(Math.max(0, 0.5 - 0.5 * Math.cos(t - 0.25)), 2.8);
+          raw[i] = water[i] * swell * 0.9 + foam[i] * foamEnv * 0.55;
         }
+        raw = normalizeRms(raw, 0.11);
       }
 
-      for (let i = 0; i < total; i++) {
-        out[i] = Math.max(-0.95, Math.min(0.95, out[i]));
-      }
-      channels[ch] = crossfadeLoop(out, length, overlap);
+      channels[ch] = crossfadeLoop(raw, length, overlap);
     }
 
     return channels;
@@ -248,53 +284,26 @@
       const gain = ctx.createGain();
       const extras = [];
 
-      if (track.id === "rain") {
-        filter.type = "lowpass";
-        filter.frequency.value = 3400;
-        filter.Q.value = 0.5;
-      } else if (track.id === "fire") {
-        filter.type = "lowpass";
-        filter.frequency.value = 1800;
-        filter.Q.value = 0.6;
-      } else if (track.id === "brown") {
-        filter.type = "lowpass";
-        filter.frequency.value = 280;
-        filter.Q.value = 0.5;
-      } else if (track.id === "cafe") {
-        filter.type = "lowpass";
-        filter.frequency.value = 850;
-        filter.Q.value = 0.55;
-      } else if (track.id === "wind") {
+      if (track.id === "wind") {
         filter.type = "bandpass";
-        filter.frequency.value = 340;
-        filter.Q.value = 1.25;
+        filter.frequency.value = 420;
+        filter.Q.value = 0.85;
         if (typeof ctx.createOscillator === "function") {
           const lfo = ctx.createOscillator();
           const lfoGain = ctx.createGain();
           lfo.type = "sine";
-          lfo.frequency.value = 0.075; // ~13.3s gentle organic breeze sweep
-          lfoGain.gain.value = 150;
+          lfo.frequency.value = 0.065;
+          lfoGain.gain.value = 130;
           lfo.connect(lfoGain);
           lfoGain.connect(filter.frequency);
           lfo.start();
           extras.push(lfo, lfoGain);
         }
       } else {
-        // waves: slow ~11s surf swell modulating filter cutoff + gentle wave amplitude
+        // Gentle final safety smoothing filter (tracks are already sculpted in stereo buffer)
         filter.type = "lowpass";
-        filter.frequency.value = 620;
-        filter.Q.value = 0.65;
-        if (typeof ctx.createOscillator === "function") {
-          const lfo = ctx.createOscillator();
-          const freqDepth = ctx.createGain();
-          lfo.type = "sine";
-          lfo.frequency.value = 0.09;
-          freqDepth.gain.value = 420;
-          lfo.connect(freqDepth);
-          freqDepth.connect(filter.frequency);
-          lfo.start();
-          extras.push(lfo, freqDepth);
-        }
+        filter.frequency.value = track.id === "fire" ? 3600 : track.id === "rain" ? 2400 : 2800;
+        filter.Q.value = 0.5;
       }
 
       gain.gain.setValueAtTime(0, ctx.currentTime);
@@ -371,7 +380,6 @@
       try {
         const ctx = this.context;
         if (!ctx || ctx.state !== "running") return false;
-        // Soft warm major triad bell (C5 -> E5 -> G5)
         for (const [index, freq] of [523.25, 659.25, 783.99].entries()) {
           const osc = ctx.createOscillator();
           const env = ctx.createGain();
