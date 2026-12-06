@@ -6,10 +6,19 @@
   const { FocusTimer } = window.QuietTimer;
   const Store = window.QuietStore;
 
-  const CIRCUMFERENCE = 2 * Math.PI * 96;
+  const CIRCUMFERENCE = 2 * Math.PI * 106;
   const $ = (id) => document.getElementById(id);
+  const TRACK_ICONS = {
+    rain: '<svg class="track-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 15a4 4 0 0 1 .9-7.9A5.5 5.5 0 0 1 18.6 9 3.5 3.5 0 0 1 18 16H7z"/><path d="M9 19l-1 2M13 19l-1 2M17 19l-1 2"/></svg>',
+    fire: '<svg class="track-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3c2.5 3.2 5 5.6 5 9.2a5 5 0 1 1-10 0c0-2 1-4.1 2.4-5.7.2 1.5 1 2.4 2.1 2.4C11.1 7 11.4 4.8 12 3z"/></svg>',
+    wind: '<svg class="track-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 8h11a2.5 2.5 0 1 0-2.5-2.5M3 12h15a2.5 2.5 0 1 1-2.5 2.5M3 16h8"/></svg>',
+    brown: '<svg class="track-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 12h2l2-5 3 10 3-8 2 3h4"/></svg>',
+    cafe: '<svg class="track-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 10h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5v-5z"/><path d="M16 11h2a2.5 2.5 0 0 1 0 5h-2"/><path d="M8 6c0-1 .8-1.5.8-2.5M12 6c0-1 .8-1.5.8-2.5"/></svg>',
+    waves: '<svg class="track-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 10c2.2-2.2 4.8-2.2 7 0s4.8 2.2 7 0 4.8-2.2 6 0"/><path d="M2 15c2.2-2.2 4.8-2.2 7 0s4.8 2.2 7 0 4.8-2.2 6 0"/></svg>',
+  };
 
   let state = Store.loadState();
+  let currentView = "desk";
   let heatDays = 30;
   let reportDays = 7;
   let zenMode = false;
@@ -72,13 +81,28 @@
     $("zen-bar").hidden = !zenMode;
   }
 
+  function switchView(view) {
+    currentView = ["desk", "journal", "studio"].includes(view) ? view : "desk";
+    for (const id of ["desk", "journal", "studio"]) {
+      $("view-" + id).hidden = id !== currentView;
+    }
+    document.querySelectorAll(".view-tab").forEach((tab) => {
+      tab.setAttribute("aria-selected", String(tab.dataset.view === currentView));
+    });
+  }
+
+  function paintSlider(slider) {
+    if (slider) slider.style.setProperty("--pct", `${slider.value}%`);
+  }
+
   function renderTimer() {
     const text = timer.formatRemaining();
     const phaseName = timer.phase === "focus" ? "专注中" : "休息中";
     $("timer-display").textContent = text;
     $("timer-phase").textContent = phaseName;
     $("zen-status").textContent = `${phaseName} · ${text}`;
-    $("timer-toggle").textContent = timer.running ? "暂停" : timer.pausedMs !== null ? "继续" : "开始专注";
+    $("timer-toggle").textContent = timer.running ? "暂停" : timer.pausedMs !== null ? "继续专注" : "开始专注";
+    $("timer-ring-wrap").classList.toggle("running", timer.running);
     const offset = CIRCUMFERENCE * (1 - timer.progress());
     $("ring-progress").style.strokeDashoffset = offset.toFixed(2);
     const active = state.tasks.find((task) => task.id === state.activeTaskId);
@@ -97,12 +121,13 @@
     $("cfg-palette").value = state.settings.palette;
     $("cfg-auto-stop").checked = state.settings.autoStopAmbient;
     $("master-volume").value = state.settings.masterVolume;
+    paintSlider($("master-volume"));
     $("master-volume-val").textContent = `${state.settings.masterVolume}%`;
   }
 
   function renderMixerState() {
     const power = $("mixer-power");
-    power.textContent = mixer.active ? "静音停止" : "播放";
+    power.textContent = mixer.active ? "静音停止" : "播放声景";
     power.setAttribute("aria-pressed", String(mixer.active));
     $("zen-audio-btn").textContent = mixer.active ? "白噪音：开" : "白噪音：关";
     document.querySelectorAll(".track-card").forEach((card) => {
@@ -111,7 +136,7 @@
       card.classList.toggle("on", mixer.active && val > 0);
       const slider = card.querySelector("input[type='range']");
       const out = card.querySelector("output");
-      if (slider) slider.value = val;
+      if (slider) { slider.value = val; paintSlider(slider); }
       if (out) out.textContent = `${val}%`;
     });
   }
@@ -158,22 +183,29 @@
       card.dataset.trackId = track.id;
       const top = document.createElement("div");
       top.className = "track-top";
+      const labelWrap = document.createElement("div");
+      labelWrap.className = "track-label";
+      labelWrap.innerHTML = TRACK_ICONS[track.id] || "";
       const title = document.createElement("strong");
       title.textContent = track.name;
+      labelWrap.append(title);
       const out = document.createElement("output");
       out.textContent = `${mixer.levels[track.id] || 0}%`;
-      top.append(title, out);
+      top.append(labelWrap, out);
       const desc = document.createElement("p");
       desc.className = "track-desc";
       desc.textContent = track.desc;
       const slider = document.createElement("input");
       slider.type = "range";
+      slider.className = "quiet-slider";
       slider.min = "0";
       slider.max = "100";
       slider.value = String(mixer.levels[track.id] || 0);
+      paintSlider(slider);
       slider.setAttribute("aria-label", `${track.name} 音量`);
       slider.oninput = async () => {
         const val = Number(slider.value);
+        paintSlider(slider);
         out.textContent = `${val}%`;
         await mixer.setTrackLevel(track.id, val);
         state.settings.levels = { ...mixer.levels };
@@ -337,6 +369,9 @@
   // Command Palette
   function buildCommands() {
     return [
+      { title: "前往：专注书桌", tag: "desk", run: () => switchView("desk") },
+      { title: "前往：复盘与微习惯", tag: "journal", run: () => switchView("journal") },
+      { title: "前往：设置与加密备份", tag: "studio", run: () => switchView("studio") },
       { title: timer.running ? "暂停番茄钟" : "开始专注计时", tag: "timer", run: () => $("timer-toggle").click() },
       { title: mixer.active ? "静音停止白噪音" : "播放环境白噪音", tag: "audio", run: () => $("mixer-power").click() },
       { title: zenMode ? "退出沉浸书桌模式" : "进入沉浸书桌模式", tag: "zen", run: () => setZen(!zenMode) },
@@ -460,11 +495,15 @@
     $("zen-audio-btn").onclick = () => $("mixer-power").click();
     $("master-volume").oninput = () => {
       const val = Number($("master-volume").value);
+      paintSlider($("master-volume"));
       $("master-volume-val").textContent = `${val}%`;
       mixer.setMasterVolume(val);
       state.settings.masterVolume = val;
       Store.saveState(state);
     };
+    document.querySelectorAll(".view-tab").forEach((tab) => {
+      tab.onclick = () => switchView(tab.dataset.view);
+    });
 
     $("scene-save-form").onsubmit = (e) => {
       e.preventDefault();

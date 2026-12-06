@@ -10,35 +10,47 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <div class="ambient-glow" aria-hidden="true"></div>
   <div class="shell">
     <header class="topbar">
       <div class="brand">
-        <img src="./favicon.svg" alt="" width="28" height="28" />
+        <img src="./favicon.svg" alt="" width="30" height="30" />
         <div>
-          <strong>静案 · QuietDesk</strong>
-          <span class="subtitle">极简专注书桌</span>
+          <strong>静案</strong>
+          <span class="subtitle">QuietDesk</span>
         </div>
       </div>
+
+      <nav class="view-tabs" role="tablist" aria-label="主栏目">
+        <button type="button" class="view-tab" data-view="desk" role="tab" aria-selected="true">书桌</button>
+        <button type="button" class="view-tab" data-view="journal" role="tab" aria-selected="false">复盘与习惯</button>
+        <button type="button" class="view-tab" data-view="studio" role="tab" aria-selected="false">设置与备份</button>
+      </nav>
+
       <div class="topbar-actions">
-        <span id="offline-pill" class="pill" hidden>离线模式</span>
-        <button id="zen-btn" class="btn-quiet" type="button" title="沉浸模式 (Ctrl+Shift+Z)">沉浸</button>
-        <button id="palette-btn" class="btn-quiet" type="button" title="命令面板 (Ctrl+K)">⌘K</button>
-        <button id="theme-btn" class="btn-quiet" type="button" title="切换深浅主题">跟随系统</button>
-        <button id="shortcuts-btn" class="btn-quiet" type="button" title="快捷键说明 (?)">?</button>
+        <span id="offline-pill" class="pill" hidden>离线</span>
+        <button id="zen-btn" class="icon-btn" type="button" title="沉浸模式 (Ctrl+Shift+Z)">沉浸</button>
+        <button id="palette-btn" class="icon-btn" type="button" title="命令面板 (Ctrl+K)">⌘K</button>
+        <button id="theme-btn" class="icon-btn" type="button" title="切换深浅主题">跟随系统</button>
+        <button id="shortcuts-btn" class="icon-btn" type="button" title="快捷键说明 (?)">?</button>
       </div>
     </header>
 
     <div id="zen-bar" class="zen-bar" hidden>
-      <span id="zen-status">专注中</span>
+      <span id="zen-status">专注中 · 25:00</span>
+      <span class="zen-sep" aria-hidden="true"></span>
       <button id="zen-audio-btn" class="btn-quiet" type="button">白噪音</button>
       <button id="zen-exit-btn" class="btn-quiet" type="button">退出沉浸</button>
     </div>
 
-    <main class="desk-grid">
-      <!-- Column 1: Pomodoro & Tasks -->
-      <section class="card timer-card" aria-labelledby="timer-heading">
-        <div class="card-head">
-          <h1 id="timer-heading" class="card-title">专注计时</h1>
+    <!-- VIEW 1: FOCUS DESK -->
+    <main id="view-desk" class="desk-stage">
+      <section class="panel timer-panel" aria-labelledby="timer-heading">
+        <div class="panel-head">
+          <div class="eyebrow-wrap">
+            <h1 id="timer-heading" class="eyebrow">FOCUS TIMER</h1>
+            <span id="today-metric" class="today-chip"></span>
+          </div>
           <div class="preset-group" role="group" aria-label="番茄预设">
             <button type="button" class="btn-chip" data-preset="25/5">25/5</button>
             <button type="button" class="btn-chip" data-preset="45/10">45/10</button>
@@ -46,123 +58,140 @@
           </div>
         </div>
 
-        <div class="timer-ring-wrap">
-          <svg class="timer-ring" viewBox="0 0 220 220" aria-hidden="true">
-            <circle class="ring-track" cx="110" cy="110" r="96"></circle>
-            <circle id="ring-progress" class="ring-fill" cx="110" cy="110" r="96" stroke-dasharray="603.19" stroke-dashoffset="603.19"></circle>
+        <div class="timer-ring-wrap" id="timer-ring-wrap">
+          <svg class="timer-ring" viewBox="0 0 260 260" aria-hidden="true">
+            <circle class="ring-outer" cx="130" cy="130" r="118"></circle>
+            <circle class="ring-track" cx="130" cy="130" r="106"></circle>
+            <circle id="ring-progress" class="ring-fill" cx="130" cy="130" r="106" stroke-dasharray="666.02" stroke-dashoffset="666.02"></circle>
           </svg>
           <div class="timer-readout">
             <span id="timer-phase" class="phase-tag">专注中</span>
             <output id="timer-display" class="timer-digits">25:00</output>
-            <span id="active-task-label" class="muted active-task-label"></span>
+            <span id="active-task-label" class="active-task-label"></span>
           </div>
         </div>
 
         <div class="timer-controls">
-          <button id="timer-toggle" class="btn-primary" type="button">开始专注</button>
+          <button id="timer-toggle" class="btn-primary btn-lg" type="button">开始专注</button>
           <button id="timer-reset" class="btn-secondary" type="button">重置</button>
-          <button id="timer-skip" class="btn-quiet" type="button">跳过阶段</button>
+          <button id="timer-skip" class="btn-quiet" type="button">跳过</button>
         </div>
 
-        <details class="timer-custom">
-          <summary>自定义时长与联动</summary>
-          <div class="custom-grid">
-            <label>专注（分）<input id="cfg-focus" type="number" min="1" max="180" /></label>
-            <label>休息（分）<input id="cfg-break" type="number" min="1" max="60" /></label>
-            <label>日目标（分）<input id="cfg-goal" type="number" min="10" max="600" /></label>
-            <label>书桌色板
-              <select id="cfg-palette">
-                <option value="paper">素笺纸墨</option>
-                <option value="moss">苔原青灰</option>
-              </select>
-            </label>
+        <div class="tasks-section">
+          <div class="sub-head">
+            <h2 class="section-title">此刻专注</h2>
+            <span class="muted small">点击任务设为当前焦点</span>
           </div>
-          <label class="check-row"><input id="cfg-auto-stop" type="checkbox" /> 专注结束时自动淡出白噪音</label>
-        </details>
-
-        <hr class="divider" />
-        <div class="card-head">
-          <h2 class="section-title">今日任务</h2>
-          <span id="today-metric" class="muted"></span>
+          <form id="task-form" class="inline-form">
+            <input id="task-input" type="text" maxlength="160" placeholder="写下一件此刻要完成的事…" aria-label="新增专注任务" />
+            <button type="submit" class="btn-secondary">添加</button>
+          </form>
+          <ul id="task-list" class="item-list"></ul>
         </div>
-        <form id="task-form" class="inline-form">
-          <input id="task-input" type="text" maxlength="160" placeholder="写下此刻要专注的一件事…" aria-label="新增专注任务" />
-          <button type="submit" class="btn-secondary">添加</button>
-        </form>
-        <ul id="task-list" class="item-list"></ul>
       </section>
 
-      <!-- Column 2: 6-Track Ambient Mixer -->
-      <section class="card mixer-card" aria-labelledby="mixer-heading">
-        <div class="card-head">
+      <section class="panel mixer-panel" aria-labelledby="mixer-heading">
+        <div class="panel-head">
           <div>
-            <h2 id="mixer-heading" class="card-title">多轨环境音</h2>
-            <p class="muted small">纯本地实时合成 · 零外部音频 · 自由叠加混音</p>
+            <h2 id="mixer-heading" class="panel-title">声景调音台</h2>
+            <p class="muted small">立体声实时合成 · 自由混音</p>
           </div>
-          <button id="mixer-power" class="btn-primary" type="button" aria-pressed="false">播放</button>
+          <button id="mixer-power" class="btn-primary" type="button" aria-pressed="false">播放声景</button>
         </div>
 
         <div class="master-row">
           <label for="master-volume">总音量</label>
-          <input id="master-volume" type="range" min="0" max="100" />
+          <input id="master-volume" class="quiet-slider" type="range" min="0" max="100" />
           <output id="master-volume-val">65%</output>
         </div>
 
         <div class="scene-bar" id="scene-bar" role="group" aria-label="一键声景预设"></div>
         <div class="track-list" id="track-list"></div>
 
-        <form id="scene-save-form" class="inline-form" style="margin-top: 12px;">
-          <input id="scene-name-input" type="text" maxlength="32" placeholder="保存当前混音配方…" aria-label="保存自定义声景" />
-          <button type="submit" class="btn-secondary">存为预设</button>
+        <form id="scene-save-form" class="inline-form scene-save-form">
+          <input id="scene-name-input" type="text" maxlength="32" placeholder="将当前混音存为自定义声景…" aria-label="保存自定义声景" />
+          <button type="submit" class="btn-secondary">保存配方</button>
         </form>
-      </section>
-
-      <!-- Column 3 (Full Width Below): Habits + Heatmap + Review + Backup -->
-      <section class="card habits-card" aria-labelledby="habits-heading">
-        <div class="card-head">
-          <h2 id="habits-heading" class="card-title">每日微习惯</h2>
-          <span id="streak-badge" class="pill">连续达标 0 天</span>
-        </div>
-        <form id="habit-form" class="inline-form">
-          <input id="habit-input" type="text" maxlength="60" placeholder="新增一个日常微习惯…" aria-label="新增微习惯" />
-          <button type="submit" class="btn-secondary">添加</button>
-        </form>
-        <ul id="habit-list" class="habit-list"></ul>
-      </section>
-
-      <section class="card stats-card" aria-labelledby="stats-heading">
-        <div class="card-head">
-          <h2 id="stats-heading" class="card-title">专注热力图与复盘</h2>
-          <div class="preset-group" role="group" aria-label="热力图范围">
-            <button type="button" class="btn-chip" data-heat-days="30">近 30 天</button>
-            <button type="button" class="btn-chip" data-heat-days="90">近 90 天</button>
-          </div>
-        </div>
-        <ul id="heatmap-grid" class="heatmap-grid" aria-label="每日专注热力图"></ul>
-
-        <div class="review-box">
-          <div class="card-head">
-            <h3 class="section-title">周期复盘</h3>
-            <div class="preset-group">
-              <button type="button" class="btn-chip" data-report-days="7">本周</button>
-              <button type="button" class="btn-chip" data-report-days="30">本月</button>
-              <button type="button" id="export-report-btn" class="btn-quiet">导出 Markdown</button>
-            </div>
-          </div>
-          <dl id="report-grid" class="report-grid"></dl>
-        </div>
-
-        <hr class="divider" />
-        <div class="backup-row">
-          <span class="muted small">数据完全保存在本机，支持明文或 AES-256-GCM 加密备份：</span>
-          <div class="row">
-            <button id="backup-plain-btn" class="btn-secondary" type="button">导出 JSON</button>
-            <button id="backup-enc-btn" class="btn-secondary" type="button">加密导出</button>
-            <label class="btn-secondary file-btn">导入备份<input id="backup-import-input" type="file" accept=".json,application/json" hidden /></label>
-          </div>
-        </div>
       </section>
     </main>
+
+    <!-- VIEW 2: JOURNAL & HABITS -->
+    <section id="view-journal" class="sub-stage" hidden>
+      <div class="journal-grid">
+        <section class="panel" aria-labelledby="habits-heading">
+          <div class="panel-head">
+            <div>
+              <h2 id="habits-heading" class="panel-title">每日微习惯</h2>
+              <p class="muted small">把大目标拆成每天轻而易举的小动作</p>
+            </div>
+            <span id="streak-badge" class="pill">连续达标 0 天</span>
+          </div>
+          <form id="habit-form" class="inline-form">
+            <input id="habit-input" type="text" maxlength="60" placeholder="新增一个微习惯…" aria-label="新增微习惯" />
+            <button type="submit" class="btn-secondary">添加</button>
+          </form>
+          <ul id="habit-list" class="habit-list"></ul>
+        </section>
+
+        <section class="panel" aria-labelledby="stats-heading">
+          <div class="panel-head">
+            <div>
+              <h2 id="stats-heading" class="panel-title">专注热力图</h2>
+              <p class="muted small">颜色越深代表当日越接近或超越专注目标</p>
+            </div>
+            <div class="preset-group" role="group" aria-label="热力图范围">
+              <button type="button" class="btn-chip" data-heat-days="30">近 30 天</button>
+              <button type="button" class="btn-chip" data-heat-days="90">近 90 天</button>
+            </div>
+          </div>
+          <ul id="heatmap-grid" class="heatmap-grid" aria-label="每日专注热力图"></ul>
+
+          <div class="review-box">
+            <div class="panel-head">
+              <h3 class="section-title">周期复盘</h3>
+              <div class="preset-group">
+                <button type="button" class="btn-chip" data-report-days="7">本周</button>
+                <button type="button" class="btn-chip" data-report-days="30">本月</button>
+                <button type="button" id="export-report-btn" class="btn-quiet">导出 Markdown</button>
+              </div>
+            </div>
+            <dl id="report-grid" class="report-grid"></dl>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- VIEW 3: STUDIO SETTINGS & BACKUP -->
+    <section id="view-studio" class="sub-stage" hidden>
+      <div class="studio-grid">
+        <section class="panel" aria-labelledby="settings-heading">
+          <h2 id="settings-heading" class="panel-title">书桌偏好</h2>
+          <p class="muted small" style="margin-bottom: 16px;">所有设置实时保存于本地，离线可用。</p>
+          <div class="custom-grid">
+            <label>专注时长（分钟）<input id="cfg-focus" type="number" min="1" max="180" /></label>
+            <label>休息时长（分钟）<input id="cfg-break" type="number" min="1" max="60" /></label>
+            <label>每日专注目标（分钟）<input id="cfg-goal" type="number" min="10" max="600" /></label>
+            <label>书桌色板
+              <select id="cfg-palette">
+                <option value="paper">宣纸暖白 · Paper</option>
+                <option value="moss">苔原青雾 · Moss</option>
+              </select>
+            </label>
+          </div>
+          <label class="check-row"><input id="cfg-auto-stop" type="checkbox" /> 专注自然结束时自动淡出环境白噪音</label>
+        </section>
+
+        <section class="panel" aria-labelledby="backup-heading">
+          <h2 id="backup-heading" class="panel-title">数据主权与加密备份</h2>
+          <p class="muted small" style="margin-bottom: 16px;">零服务器、零账号。支持导出明文 JSON 或使用 <code>PBKDF2-SHA256 + AES-256-GCM</code> 端到端加密备份文件。</p>
+          <div class="row">
+            <button id="backup-plain-btn" class="btn-secondary" type="button">导出明文 JSON</button>
+            <button id="backup-enc-btn" class="btn-primary" type="button">加密导出备份</button>
+            <label class="btn-secondary file-btn">导入备份<input id="backup-import-input" type="file" accept=".json,application/json" hidden /></label>
+          </div>
+        </section>
+      </div>
+    </section>
   </div>
 
   <div id="update-notice" class="update-notice" hidden role="status">
@@ -174,16 +203,16 @@
   <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
 
   <dialog id="palette-dialog" class="modal" aria-labelledby="palette-title">
-    <div class="card-head">
+    <div class="panel-head">
       <h2 id="palette-title" class="section-title">命令面板</h2>
       <button type="button" class="btn-quiet" data-close-dialog>关闭</button>
     </div>
-    <input id="palette-search" type="search" placeholder="输入命令、声景或预设…" aria-label="搜索命令" />
+    <input id="palette-search" type="search" placeholder="输入命令、声景或栏目…" aria-label="搜索命令" />
     <ul id="palette-list" class="palette-list"></ul>
   </dialog>
 
   <dialog id="shortcuts-dialog" class="modal" aria-labelledby="shortcuts-title">
-    <div class="card-head">
+    <div class="panel-head">
       <h2 id="shortcuts-title" class="section-title">快捷键一览</h2>
       <button type="button" class="btn-quiet" data-close-dialog>关闭</button>
     </div>
