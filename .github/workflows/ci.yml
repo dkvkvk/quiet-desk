@@ -2,7 +2,6 @@ name: QuietDesk CI
 
 on:
   push:
-    branches: ["main"]
   pull_request:
 
 permissions:
@@ -26,4 +25,4 @@ jobs:
           node -e "JSON.parse(require('fs').readFileSync('web/manifest.webmanifest', 'utf8'))"
 
       - name: Run regression tests
-        run: node --test scripts/check-quiet-desk.cjs
+        run: node --test scripts/*.cjs

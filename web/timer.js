@@ -75,5 +75,16 @@
     }
   }
 
-  root.QuietTimer = { PRESETS, FocusTimer };
+  // Calm 4-4-4 breathing cue (4s inhale -> 4s hold -> 4s exhale) for restorative breaks.
+  function breathingCue(elapsedMs = 0) {
+    const safeMs = Math.max(0, Number(elapsedMs) || 0);
+    const secInCycle = Math.floor(safeMs / 1000) % 12;
+    const phaseIndex = Math.floor(secInCycle / 4);
+    const seconds = 4 - (secInCycle % 4);
+    if (phaseIndex === 0) return { phase: "inhale", label: "吸气", seconds, text: `吸气 ${seconds}s` };
+    if (phaseIndex === 1) return { phase: "hold", label: "屏息", seconds, text: `屏息 ${seconds}s` };
+    return { phase: "exhale", label: "呼气", seconds, text: `呼气 ${seconds}s` };
+  }
+
+  root.QuietTimer = { PRESETS, FocusTimer, breathingCue };
 })(typeof window === "undefined" ? globalThis : window);

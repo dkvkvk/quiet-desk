@@ -3,8 +3,15 @@
   "use strict";
 
   const { TRACKS, SCENES, AmbientMixer } = window.QuietMixer;
-  const { FocusTimer } = window.QuietTimer;
+  const { FocusTimer, breathingCue } = window.QuietTimer;
   const Store = window.QuietStore;
+  const TAG_COLORS = {
+    "#深度工作": "#244b5a",
+    "#阅读": "#2f6f52",
+    "#编码": "#b97d3b",
+    "#写作": "#6d597a",
+    "#复盘": "#4f759b",
+  };
 
   const CIRCUMFERENCE = 2 * Math.PI * 106;
   const $ = (id) => document.getElementById(id);
@@ -18,11 +25,13 @@
   };
 
   let state = Store.loadState();
+  let storageConflict = false;
   let currentView = "desk";
   let heatDays = 30;
   let reportDays = 7;
   let zenMode = false;
   let toastTimer = null;
+  let sleepDeadline = null;
 
   const mixer = new AmbientMixer(window);
   mixer.levels = { ...state.settings.levels };
@@ -32,10 +41,12 @@
     (phase) => (phase === "focus" ? state.settings.focusMinutes : state.settings.breakMinutes),
     (phase, minutes) => {
       if (phase === "focus") {
-        Store.recordFocus(state, minutes);
+        Store.recordFocus(state, minutes, new Date(), state.settings.activeTag);
         persistState();
-        if (state.settings.autoStopAmbient && mixer.active) {
-          mixer.stop();
+        if ((state.settings.autoStopAmbient || state.settings.autoLinkAudio) && mixer.active) {
+          sleepDeadline = null;
+          if ($("sleep-timer-select")) $("sleep-timer-select").value = "0";
+          mixer.fadeOutAndStop(2.5);
           renderMixerState();
         }
         renderTasks();
@@ -57,12 +68,14 @@
     toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
   }
 
-  function persistState(options) {
-    const res = Store.saveState(state, options);
+  function persistState(nextState = state) {
+    const res = Store.saveState(nextState, { conflict: storageConflict });
+    if (res.ok) state = nextState;
+    if (res.conflict) storageConflict = true;
     if (!res.ok) {
       if (res.conflict) {
         toast("检测到其他标签页已更新静案数据，为避免覆盖请刷新页面。");
-      } else if (res.error?.name === "QuotaExceededError") {
+      } else if (res.quotaExceeded) {
         toast("本地存储空间已满，当前更改未能保存，请先导出备份。");
       } else {
         toast("保存本地数据失败，请检查浏览器存储权限。");
@@ -95,7 +108,7 @@
     $("zen-bar").hidden = !zenMode;
   }
 
-  function switchView(view) {
+  function switchView(view, updateHash = true) {
     currentView = ["desk", "journal", "studio"].includes(view) ? view : "desk";
     for (const id of ["desk", "journal", "studio"]) {
       $("view-" + id).hidden = id !== currentView;
@@ -103,6 +116,18 @@
     document.querySelectorAll(".view-tab").forEach((tab) => {
       tab.setAttribute("aria-selected", String(tab.dataset.view === currentView));
     });
+    if (updateHash && window.history?.replaceState) {
+      try {
+        window.history.replaceState(null, "", currentView === "desk" ? "#desk" : `#${currentView}`);
+      } catch { /* ignore in restricted contexts */ }
+    }
+  }
+
+  function syncViewFromHash() {
+    const hash = (window.location.hash || "").replace(/^#/, "").toLowerCase();
+    if (["desk", "journal", "studio"].includes(hash)) {
+      switchView(hash, false);
+    }
   }
 
   function paintSlider(slider) {
@@ -119,13 +144,74 @@
     $("timer-ring-wrap").classList.toggle("running", timer.running);
     const offset = CIRCUMFERENCE * (1 - timer.progress());
     $("ring-progress").style.strokeDashoffset = offset.toFixed(2);
-    const active = state.tasks.find((task) => task.id === state.activeTaskId);
-    $("active-task-label").textContent = active ? active.title : "自由专注";
+    const subLabel = $("active-task-label");
+    if (timer.phase === "break" && timer.running) {
+      const elapsed = Math.max(0, timer.totalMs() - timer.remainingMs());
+      const cue = breathingCue(elapsed);
+      subLabel.textContent = `4-4-4 呼吸 · ${cue.text}`;
+      subLabel.classList.add("breathing-cue");
+      subLabel.dataset.breathPhase = cue.phase;
+    } else {
+      const active = state.tasks.find((task) => task.id === state.activeTaskId);
+      subLabel.textContent = active ? active.title : "自由专注";
+      subLabel.classList.remove("breathing-cue");
+      delete subLabel.dataset.breathPhase;
+    }
     document.title = timer.running ? `${text} · ${phaseName} — 静案` : "静案 · QuietDesk";
     document.querySelectorAll("[data-preset]").forEach((btn) => {
       const [f, r] = btn.dataset.preset.split("/").map(Number);
       btn.setAttribute("aria-pressed", String(state.settings.focusMinutes === f && state.settings.breakMinutes === r));
     });
+  }
+
+  function renderFocusTags() {
+    const bar = $("focus-tag-bar");
+    if (!bar) return;
+    bar.replaceChildren();
+    for (const tag of Store.FOCUS_TAGS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-chip";
+      btn.textContent = tag;
+      btn.setAttribute("aria-pressed", String(state.settings.activeTag === tag));
+      btn.onclick = () => {
+        state.settings.activeTag = tag;
+        persistState();
+        renderFocusTags();
+      };
+      bar.append(btn);
+    }
+  }
+
+  function renderSleepTimer() {
+    const pill = $("sleep-timer-pill");
+    if (!pill) return;
+    if (sleepDeadline === null) {
+      pill.hidden = true;
+      return;
+    }
+    const remSec = Math.max(0, Math.ceil((sleepDeadline - performance.now()) / 1000));
+    const mins = Math.floor(remSec / 60);
+    const secs = remSec % 60;
+    pill.textContent = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")} 后渐弱`;
+    pill.hidden = false;
+  }
+
+  function tickSleepTimer() {
+    if (sleepDeadline === null) return;
+    if (performance.now() >= sleepDeadline) {
+      sleepDeadline = null;
+      if ($("sleep-timer-select")) $("sleep-timer-select").value = "0";
+      if (mixer.active) {
+        mixer.fadeOutAndStop(6);
+        renderMixerState();
+        toast("定时渐弱完成，声景已柔和淡出。");
+      } else {
+        renderSleepTimer();
+      }
+      return;
+    }
+    renderSleepTimer();
   }
 
   function syncSettingsInputs() {
@@ -134,6 +220,7 @@
     $("cfg-goal").value = state.settings.dailyGoalMinutes;
     $("cfg-palette").value = state.settings.palette;
     $("cfg-auto-stop").checked = state.settings.autoStopAmbient;
+    if ($("mixer-auto-link")) $("mixer-auto-link").checked = state.settings.autoLinkAudio;
     $("master-volume").value = state.settings.masterVolume;
     paintSlider($("master-volume"));
     $("master-volume-val").textContent = `${state.settings.masterVolume}%`;
@@ -143,6 +230,8 @@
     const power = $("mixer-power");
     power.textContent = mixer.active ? "静音停止" : "播放声景";
     power.setAttribute("aria-pressed", String(mixer.active));
+    const bars = $("audio-bars");
+    if (bars) bars.classList.toggle("playing", mixer.active);
     $("zen-audio-btn").textContent = mixer.active ? "白噪音：开" : "白噪音：关";
     document.querySelectorAll(".track-card").forEach((card) => {
       const id = card.dataset.trackId;
@@ -153,6 +242,7 @@
       if (slider) { slider.value = val; paintSlider(slider); }
       if (out) out.textContent = `${val}%`;
     });
+    renderSleepTimer();
   }
 
   function renderScenes() {
@@ -167,7 +257,7 @@
       btn.onclick = async () => {
         await mixer.applyScene(scene.levels, true);
         state.settings.levels = { ...mixer.levels };
-        persistState();
+        if (!persistState().ok) return;
         renderMixerState();
         toast(`已切换声景：${scene.name}`);
       };
@@ -271,12 +361,20 @@
       main.append(check, titleBtn);
       const right = document.createElement("div");
       right.className = "row";
-      if (task.pomodoros) {
-        const count = document.createElement("span");
-        count.className = "muted small";
-        count.textContent = `${task.pomodoros}🍅`;
-        right.append(count);
-      }
+      const donePomos = task.donePomodoros ?? task.pomodoros ?? 0;
+      const estPomos = task.estPomodoros || 2;
+      const count = document.createElement("button");
+      count.type = "button";
+      count.className = `pomo-pill${donePomos >= estPomos ? " met" : ""}`;
+      count.textContent = `${donePomos}/${estPomos} 🍅`;
+      count.title = "点击调整预估番茄数 (1-8)";
+      count.setAttribute("aria-label", `任务 ${task.title} 已完成 ${donePomos} 个，预估 ${estPomos} 个番茄，点击调整预估`);
+      count.onclick = () => {
+        task.estPomodoros = (estPomos % 8) + 1;
+        persistState();
+        renderTasks();
+      };
+      right.append(count);
       const del = document.createElement("button");
       del.type = "button";
       del.className = "btn-quiet";
@@ -378,6 +476,55 @@
       box.append(dt, dd);
       dl.append(box);
     }
+
+    const tagBox = $("tag-breakdown-box");
+    if (tagBox) {
+      tagBox.replaceChildren();
+      const head = document.createElement("div");
+      head.className = "tag-dist-head";
+      const headTitle = document.createElement("span");
+      headTitle.textContent = "标签专注分布";
+      const entries = Object.entries(report.current.tagBreakdown || {})
+        .filter(([, mins]) => mins > 0)
+        .sort((a, b) => b[1] - a[1]);
+      const totalTagged = entries.reduce((sum, [, mins]) => sum + mins, 0);
+      const headTotal = document.createElement("span");
+      headTotal.textContent = totalTagged ? `${totalTagged} 分钟` : "暂无标签记录";
+      head.append(headTitle, headTotal);
+      tagBox.append(head);
+
+      if (!entries.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted small";
+        empty.textContent = "在书桌选择专注标签并完成番茄钟后，分布将显示于此。";
+        tagBox.append(empty);
+      } else {
+        const bar = document.createElement("div");
+        bar.className = "tag-dist-bar";
+        const legend = document.createElement("ul");
+        legend.className = "tag-dist-legend";
+        entries.forEach(([tag, mins], idx) => {
+          const pct = Math.round((mins / totalTagged) * 100);
+          const color = TAG_COLORS[tag] || Object.values(TAG_COLORS)[idx % 5];
+          const seg = document.createElement("span");
+          seg.className = "tag-dist-seg";
+          seg.style.width = `${(mins / totalTagged) * 100}%`;
+          seg.style.background = color;
+          seg.title = `${tag}：${mins} 分钟 (${pct}%)`;
+          bar.append(seg);
+
+          const li = document.createElement("li");
+          const dot = document.createElement("span");
+          dot.className = "tag-dot";
+          dot.style.background = color;
+          const label = document.createElement("span");
+          label.textContent = `${tag} ${mins}分 (${pct}%)`;
+          li.append(dot, label);
+          legend.append(li);
+        });
+        tagBox.append(bar, legend);
+      }
+    }
   }
 
   // Command Palette
@@ -398,7 +545,7 @@
         run: async () => {
           await mixer.applyScene(scene.levels, true);
           state.settings.levels = { ...mixer.levels };
-          persistState();
+          if (!persistState().ok) return;
           renderMixerState();
           toast(`已切换声景：${scene.name}`);
         },
@@ -432,7 +579,7 @@
     search.value = "";
     search.oninput = redraw;
     search.onkeydown = (e) => {
-      if (!paletteMatches.length) return;
+      if (e.isComposing || e.keyCode === 229 || !paletteMatches.length) return;
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         paletteIndex = (paletteIndex + (e.key === "ArrowDown" ? 1 : -1) + paletteMatches.length) % paletteMatches.length;
@@ -450,16 +597,34 @@
   }
 
   function bindEvents() {
-    $("timer-toggle").onclick = async () => {
+    $("timer-toggle").onclick = () => {
       if (timer.running) timer.pause();
       else {
-        await mixer.unlockChime();
         timer.start();
+        if (state.settings.autoLinkAudio) {
+          if (timer.phase === "focus" && !mixer.active) {
+            mixer.start().then(() => renderMixerState());
+          } else if (timer.phase === "break" && mixer.active) {
+            mixer.fadeOutAndStop(2);
+            renderMixerState();
+          } else {
+            void mixer.unlockChime();
+          }
+        } else {
+          void mixer.unlockChime();
+        }
       }
       renderTimer();
     };
     $("timer-reset").onclick = () => { timer.reset(); renderTimer(); };
-    $("timer-skip").onclick = () => { timer.skip(); renderTimer(); };
+    $("timer-skip").onclick = () => {
+      timer.skip();
+      if (state.settings.autoLinkAudio && timer.phase === "break" && mixer.active) {
+        mixer.fadeOutAndStop(2);
+        renderMixerState();
+      }
+      renderTimer();
+    };
 
     document.querySelectorAll("[data-preset]").forEach((btn) => {
       btn.onclick = () => {
@@ -502,9 +667,32 @@
     };
 
     $("mixer-power").onclick = async () => {
-      if (mixer.active) mixer.stop();
-      else await mixer.start();
+      if (mixer.active) {
+        sleepDeadline = null;
+        if ($("sleep-timer-select")) $("sleep-timer-select").value = "0";
+        mixer.stop();
+      } else {
+        await mixer.start();
+      }
       renderMixerState();
+    };
+    $("sleep-timer-select").onchange = async () => {
+      const mins = Number($("sleep-timer-select").value);
+      if (mins > 0) {
+        sleepDeadline = performance.now() + mins * 60000;
+        if (!mixer.active) await mixer.start();
+        renderMixerState();
+        toast(`已开启定时渐弱：${mins} 分钟后柔和淡出。`);
+      } else {
+        sleepDeadline = null;
+        renderSleepTimer();
+        toast("已关闭定时渐弱。");
+      }
+    };
+    $("mixer-auto-link").onchange = () => {
+      state.settings.autoLinkAudio = $("mixer-auto-link").checked;
+      persistState();
+      toast(state.settings.autoLinkAudio ? "已开启专注联动：专注自动播放，休息柔和静音。" : "已关闭专注联动。");
     };
     $("zen-audio-btn").onclick = () => $("mixer-power").click();
     $("master-volume").oninput = () => {
@@ -525,7 +713,7 @@
       if (!name) return;
       state.customScenes.push({ id: "scene-" + Date.now().toString(36), name: name.slice(0, 32), levels: { ...mixer.levels } });
       $("scene-name-input").value = "";
-      persistState();
+      if (!persistState().ok) return;
       renderScenes();
       toast(`已保存声景「${name}」`);
     };
@@ -534,7 +722,16 @@
       e.preventDefault();
       const title = $("task-input").value.trim();
       if (!title) return;
-      const task = { id: "task-" + Date.now().toString(36), title: title.slice(0, 160), done: false, pomodoros: 0, createdAt: Date.now() };
+      const estPomodoros = Math.max(1, Math.min(8, Math.round(Number($("task-est-select")?.value) || 2)));
+      const task = {
+        id: "task-" + Date.now().toString(36),
+        title: title.slice(0, 160),
+        done: false,
+        pomodoros: 0,
+        donePomodoros: 0,
+        estPomodoros,
+        createdAt: Date.now(),
+      };
       state.tasks.unshift(task);
       state.activeTaskId = task.id;
       $("task-input").value = "";
@@ -579,20 +776,18 @@
     };
 
     $("backup-enc-btn").onclick = async () => {
-      let phrase = "";
+      const phrase = $("backup-passphrase").value;
       try {
-        phrase = $("backup-passphrase")?.value || "";
         if (!phrase) {
-          phrase = window.prompt("请输入备份加密口令（至少 8 位，导入时需同一口令）：") || "";
+          toast("请在口令输入框中输入备份加密口令。");
+          return;
         }
-        if (!phrase) return;
         const text = await Store.serializeBackup(state, phrase);
         downloadFile(text, `quiet-desk-backup-${Store.localDay()}.encrypted.json`, "application/json");
         toast("加密备份已导出（AES-256-GCM）。");
       } catch (err) {
         toast(`加密导出失败：${err.message}`);
       } finally {
-        phrase = "";
         clearPassphraseInput();
       }
     };
@@ -601,23 +796,17 @@
       const file = e.target.files?.[0];
       e.target.value = "";
       if (!file) return;
-      if (file.size > Store.MAX_BACKUP_BYTES) {
-        clearPassphraseInput();
-        toast("导入失败：备份文件超过 5 MiB 上限。");
-        return;
-      }
-      let phrase = "";
+      const phrase = $("backup-passphrase").value;
       try {
-        const text = await file.text();
-        try {
-          if (JSON.parse(text.replace(/^\uFEFF/, ""))?.format === Store.ENCRYPTED_FORMAT) {
-            phrase = $("backup-passphrase")?.value || "";
-            if (!phrase) {
-              phrase = window.prompt("该备份已加密，请输入解密口令：") || "";
-            }
-          }
-        } catch { /* handled by parseBackup */ }
-        const imported = await Store.parseBackup(text, phrase);
+        if (file.size > Store.MAX_BACKUP_BYTES) {
+          toast("导入失败：备份文件超过 5 MiB 上限。");
+          return;
+        }
+        const imported = await Store.parseBackup(await file.text(), phrase);
+        if (timer.running || timer.pausedMs !== null) {
+          toast("请先完成或重置当前番茄钟，再恢复备份。");
+          return;
+        }
         const focusDays = Object.keys(imported.daily).length;
         const summary = [
           "确认导入此备份并替换当前全部本地数据？",
@@ -630,12 +819,15 @@
           toast("已取消导入备份。");
           return;
         }
-        state = imported;
-        persistState({ force: true });
+        if (!persistState({ ...imported, _rev: state._rev }).ok) return;
+        sleepDeadline = null;
+        if ($("sleep-timer-select")) $("sleep-timer-select").value = "0";
+        mixer.stop();
         mixer.levels = { ...state.settings.levels };
-        mixer.masterVolume = state.settings.masterVolume;
+        mixer.setMasterVolume(state.settings.masterVolume);
         applyTheme();
         syncSettingsInputs();
+        renderFocusTags();
         renderScenes();
         renderMixerState();
         renderTasks();
@@ -646,7 +838,6 @@
       } catch (err) {
         toast(`导入失败：${err.message}`);
       } finally {
-        phrase = "";
         clearPassphraseInput();
       }
     };
@@ -666,6 +857,7 @@
     });
 
     document.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         openPalette();
@@ -696,75 +888,82 @@
       window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
     }
 
-    setInterval(() => { timer.tick(); renderTimer(); }, 250);
-    document.addEventListener("visibilitychange", () => { timer.tick(); renderTimer(); });
+    setInterval(() => { timer.tick(); tickSleepTimer(); renderTimer(); }, 250);
+    document.addEventListener("visibilitychange", () => { timer.tick(); tickSleepTimer(); renderTimer(); });
+    window.addEventListener("hashchange", syncViewFromHash);
 
-    window.addEventListener("storage", (e) => {
-      if (e.key !== Store.STORAGE_KEY || !e.newValue) return;
-      try {
-        const incoming = JSON.parse(e.newValue);
-        if (Number.isInteger(incoming?._rev) && incoming._rev > (state._rev || 0)) {
-          toast("检测到其他标签页更新了静案数据，刷新页面可同步最新状态。");
-        }
-      } catch {
-        toast("检测到其他标签页修改了静案数据，建议刷新页面同步。");
-      }
+    window.addEventListener("storage", (event) => {
+      if (event.key !== null && event.key !== Store.STORAGE_KEY) return;
+      storageConflict = true;
+      toast("检测到其他标签页更新了静案数据，请刷新同步后再保存。");
     });
 
-    if ("serviceWorker" in navigator) {
-      const hadController = Boolean(navigator.serviceWorker.controller);
-      const bar = $("update-notice");
-      let waitingWorker = null;
-      let refreshing = false;
+    $("update-dismiss-btn").onclick = () => { $("update-notice").hidden = true; };
+    registerServiceWorker();
+  }
 
-      const showUpdate = (worker) => {
-        if (!worker || !hadController) return;
-        waitingWorker = worker;
-        bar.hidden = false;
-      };
+  function registerServiceWorker() {
+    const serviceWorker = navigator.serviceWorker;
+    if (!serviceWorker) return;
+    const notice = $("update-notice");
+    let waiting = null;
+    let previousController = serviceWorker.controller;
+    let updateActivated = false;
+    let reloadRequested = false;
 
-      navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (!hadController || refreshing) return;
-        refreshing = true;
+    const canReload = () => {
+      if (!(timer.running || timer.pausedMs !== null)) return true;
+      toast("请先完成或重置当前番茄钟，再刷新更新。");
+      return false;
+    };
+
+    $("update-refresh-btn").onclick = () => {
+      if (!canReload()) return;
+      if (updateActivated) {
         window.location.reload();
-      });
+      } else if (waiting?.state === "installed") {
+        reloadRequested = true;
+        waiting.postMessage({ type: "SKIP_WAITING" });
+      }
+    };
+    serviceWorker.addEventListener("controllerchange", () => {
+      const controller = serviceWorker.controller;
+      const updated = Boolean(controller && previousController && controller !== previousController);
+      previousController = controller;
+      if (!updated) return;
+      waiting = null;
+      updateActivated = true;
+      notice.hidden = false;
+      const shouldReload = reloadRequested;
+      reloadRequested = false;
+      if (shouldReload && canReload()) window.location.reload();
+    });
 
-      $("update-refresh-btn").onclick = () => {
-        if (timer.running) {
-          const ok = window.confirm("当前番茄钟正在计时中，立即刷新将中断本次专注。确定要刷新以应用新版本吗？");
-          if (!ok) return;
-        }
-        if (waitingWorker) {
-          waitingWorker.postMessage({ type: "SKIP_WAITING" });
-        } else {
-          window.location.reload();
-        }
+    serviceWorker.register("./sw.js", { updateViaCache: "none" }).then((registration) => {
+      const showWaiting = () => {
+        if (!registration.waiting || !serviceWorker.controller) return;
+        waiting = registration.waiting;
+        updateActivated = false;
+        notice.hidden = false;
       };
-
-      $("update-dismiss-btn").onclick = () => { bar.hidden = true; };
-
-      navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then((reg) => {
-        if (reg.waiting) showUpdate(reg.waiting);
-        reg.addEventListener("updatefound", () => {
-          const installing = reg.installing;
-          if (!installing) return;
-          installing.addEventListener("statechange", () => {
-            if (installing.state === "installed" && navigator.serviceWorker.controller) {
-              showUpdate(installing);
-            }
-          });
-        });
-      }).catch(() => {});
-    }
+      const watchInstallation = () => {
+        registration.installing?.addEventListener("statechange", showWaiting);
+      };
+      registration.addEventListener("updatefound", watchInstallation);
+      watchInstallation();
+      showWaiting();
+    }).catch(() => toast("未能启用离线缓存，请稍后重试。"));
   }
 
   applyTheme();
   syncSettingsInputs();
   buildTrackCards();
+  renderFocusTags();
   renderScenes();
   renderTasks();
   renderHabits();
   renderStats();
   renderTimer();
+  syncViewFromHash();
   bindEvents();
 })();

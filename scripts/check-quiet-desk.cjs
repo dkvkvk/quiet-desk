@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const vm = require("node:vm");
 const path = require("node:path");
 
 global.window = globalThis;
@@ -11,7 +12,7 @@ require(path.join(root, "web/timer.js"));
 require(path.join(root, "web/store.js"));
 
 const { TRACKS, SCENES, synthesizeTrack, normalizeLevels, AmbientMixer } = global.QuietMixer;
-const { FocusTimer } = global.QuietTimer;
+const { FocusTimer, breathingCue } = global.QuietTimer;
 const Store = global.QuietStore;
 
 test("all six ambient tracks synthesize bounded decorrelated stereo seamless loops", () => {
@@ -250,34 +251,271 @@ test("saveState tracks monotonic _rev, detects cross-tab conflicts, and reports 
     const tabA = Store.loadState();
     assert.equal(tabA._rev, 0);
     const res1 = Store.saveState(tabA);
-    assert.deepEqual(res1, { ok: true, rev: 1 });
+    assert.deepEqual(res1, { ok: true, rev: 1, conflict: false, error: null });
     assert.equal(tabA._rev, 1);
 
     // Tab B loads at rev 1, then Tab A writes rev 2
     const tabB = Store.loadState();
     assert.equal(tabB._rev, 1);
     const res2 = Store.saveState(tabA);
-    assert.deepEqual(res2, { ok: true, rev: 2 });
+    assert.deepEqual(res2, { ok: true, rev: 2, conflict: false, error: null });
 
     // Tab B tries to save stale rev 1 -> conflict detected!
     const conflictRes = Store.saveState(tabB);
     assert.equal(conflictRes.ok, false);
     assert.equal(conflictRes.conflict, true);
-    assert.equal(conflictRes.storedRev, 2);
-    assert.equal(conflictRes.localRev, 1);
+    // A remote storage event can flag a collision even if both tabs wrote the same revision.
+    const equalRev = Store.saveState(Store.loadState(), { conflict: true });
+    assert.equal(equalRev.conflict, true);
+    assert.equal(conflictRes.rev, 2);
 
     // Forced save (e.g. confirmed backup import) succeeds and advances _rev
     const forcedRes = Store.saveState(tabB, { force: true });
-    assert.deepEqual(forcedRes, { ok: true, rev: 3 });
+    assert.deepEqual(forcedRes, { ok: true, rev: 3, conflict: false, error: null });
 
     // QuotaExceededError is caught and surfaced cleanly
     throwQuota = true;
     const quotaRes = Store.saveState(tabB);
     assert.equal(quotaRes.ok, false);
     assert.equal(quotaRes.conflict, false);
-    assert.equal(quotaRes.error.name, "QuotaExceededError");
+    assert.match(quotaRes.error, /QuotaExceededError/);
   } finally {
     if (prevStorage === undefined) delete global.localStorage;
     else global.localStorage = prevStorage;
   }
+});
+
+test("Service Worker keeps the active release intact until the waiting release is approved", async () => {
+  const source = fs.readFileSync(path.join(path.join(root, "web"), "sw.js"), "utf8");
+  const scope = "https://pwa.example.test/project/";
+  const releases = new Map();
+  const caches = {
+    async open(key) {
+      if (!releases.has(key)) releases.set(key, new Map());
+      const entries = releases.get(key);
+      return {
+        async addAll(requests) {
+          const pending = [];
+          for (const request of requests) {
+            assert.equal(request.cache, "reload");
+            if (failInstall && request.url.endsWith("/styles.css")) throw new Error("asset unavailable");
+            pending.push([request.url, request.url]);
+          }
+          for (const [url, response] of pending) entries.set(url, response);
+        },
+        async match(url) { return entries.get(url); },
+      };
+    },
+    async keys() { return [...releases.keys()]; },
+    async delete(key) { return releases.delete(key); },
+  };
+  let failInstall = false;
+  function startWorker(revision) {
+    const handlers = new Map();
+    const lifecycle = { skipCalls: 0, claimCalls: 0 };
+    const self = {
+      registration: { scope },
+      addEventListener(type, handler) { handlers.set(type, handler); },
+      async skipWaiting() { lifecycle.skipCalls++; },
+      clients: { async claim() { lifecycle.claimCalls++; } },
+    };
+    vm.runInNewContext(source.replace("1.0.0-dev", revision), { self, caches, Request, URL,
+      fetch: () => { throw new Error("unexpected offline network request"); } });
+    function emit(type, event = {}) {
+      let work;
+      handlers.get(type)({ ...event, waitUntil(p) { work = p; }, respondWith(p) { work = p; } });
+      return work;
+    }
+    return { emit, lifecycle };
+  }
+  const live = startWorker("old-release");
+  await live.emit("install");
+  await live.emit("activate");
+  const request = { url: scope, mode: "navigate", method: "GET" };
+  const oldKey = [...releases.keys()][0];
+  const oldIndex = scope + "index.html";
+  releases.get(oldKey).set(oldIndex, "old release");
+  const next = startWorker("new-release");
+  failInstall = true;
+  await assert.rejects(next.emit("install"), /asset unavailable/);
+  assert.equal(await live.emit("fetch", { request }), "old release");
+  assert.equal(next.lifecycle.skipCalls, 0);
+  failInstall = false;
+  await next.emit("install");
+  assert.equal(next.lifecycle.skipCalls, 0);
+  assert.equal(next.lifecycle.claimCalls, 0);
+  assert.equal(await live.emit("fetch", { request }), "old release");
+  assert.equal(next.emit("fetch", { request: { url: scope + "api/private", method: "GET" } }), undefined);
+  next.emit("message", { data: { type: "unrelated" } });
+  assert.equal(next.lifecycle.skipCalls, 0);
+  await next.emit("message", { data: { type: "SKIP_WAITING" } });
+  assert.equal(next.lifecycle.skipCalls, 1);
+  await next.emit("activate");
+  assert.equal(next.lifecycle.claimCalls, 1);
+  assert.equal(releases.has(oldKey), false);
+  assert.equal(await next.emit("fetch", { request }), oldIndex);
+});
+
+test("A Service Worker update never reloads an unconfirmed tab", async () => {
+  const source = fs.readFileSync(path.join(path.join(root, "web"), "app.js"), "utf8");
+  const register = source.match(/^([ \t]*)function registerServiceWorker\(\) \{[\s\S]*?^\1\}/m);
+  assert.ok(register);
+  async function tab(controller = {}) {
+    const events = new Map();
+    const notice = { hidden: true };
+    const button = {};
+    const stats = { requests: 0, reloads: 0 };
+    const waiting = { state: "installed", postMessage(message) { if (message.type === "SKIP_WAITING") stats.requests++; } };
+    const registration = { waiting, addEventListener() {} };
+    const serviceWorker = {
+      controller,
+      register: async () => registration,
+      addEventListener(type, listener) { events.set(type, listener); }
+    };
+    const context = {
+      navigator: { serviceWorker },
+      window: { location: { reload() { stats.reloads++; } } },
+      $: (id) => ({ "update-notice": notice, "update-refresh-btn": button })[id],
+      showToast() {}, toast() {}, isEditMode: false, activeAbortController: null, timer: { running: false, pausedMs: null },
+    };
+    vm.runInNewContext(register[0] + "\nregisterServiceWorker();", context);
+    await Promise.resolve();
+    function activate() { serviceWorker.controller = {}; events.get("controllerchange")(); }
+    return { activate, button, context, notice, stats };
+  }
+  const first = await tab(null);
+  first.activate();
+  assert.equal(first.notice.hidden, true);
+  assert.equal(first.stats.reloads, 0);
+  const other = await tab();
+  other.activate();
+  assert.equal(other.notice.hidden, false);
+  assert.equal(other.stats.reloads, 0);
+  const local = await tab();
+  const setBusy = (flag) => {
+    local.context.isEditMode = flag;
+    local.context.activeAbortController = flag ? {} : null;
+    local.context.timer.running = flag;
+  };
+  setBusy(true);
+  local.button.onclick();
+  assert.equal(local.stats.requests, 0);
+  setBusy(false);
+  local.button.onclick();
+  assert.equal(local.stats.requests, 1);
+  setBusy(true);
+  local.activate();
+  assert.equal(local.stats.reloads, 0);
+  setBusy(false);
+  local.button.onclick();
+  assert.equal(local.stats.reloads, 1);
+});
+
+test("QuietDesk backup rejects partial workspaces, invalid calendar dates, and duplicate items", () => {
+  const state = Store.defaultState();
+  const envelope = (value) => ({ format: Store.BACKUP_FORMAT, state: value });
+  assert.throws(() => Store.validateBackupPayload(envelope({})), /缺少/);
+  assert.throws(() => Store.validateBackupPayload(envelope({ ...state, daily: { "2026-02-31": { minutes: 25 } } })), /专注日志/);
+  assert.throws(() => Store.validateBackupPayload(envelope({ ...state, tasks: [state.tasks[0], state.tasks[0]] })), /任务记录/);
+  assert.throws(() => Store.validateBackupPayload(envelope({ ...state, habits: [{ id: "h", name: "Read", days: { "2026-12-07": "false" } }] })), /习惯记录/);
+});
+
+test("v2.0: Task donePomodoros / estPomodoros tracking and backward-compatible normalization", () => {
+  const legacy = Store.normalizeState({
+    tasks: [{ id: "legacy-1", title: "旧版任务", done: false, pomodoros: 3, createdAt: 1 }],
+    activeTaskId: "legacy-1",
+  });
+  assert.equal(legacy.tasks[0].donePomodoros, 3);
+  assert.equal(legacy.tasks[0].pomodoros, 3);
+  assert.equal(legacy.tasks[0].estPomodoros, 2);
+
+  legacy.tasks[0].estPomodoros = 5;
+  Store.recordFocus(legacy, 25, new Date(2026, 11, 7, 10, 0, 0), "#编码");
+  assert.equal(legacy.tasks[0].donePomodoros, 4);
+  assert.equal(legacy.tasks[0].pomodoros, 4);
+  assert.equal(legacy.tasks[0].estPomodoros, 5);
+
+  const envelope = (tasks) => ({ format: Store.BACKUP_FORMAT, state: { ...Store.defaultState(), tasks } });
+  assert.throws(() => Store.validateBackupPayload(envelope([{ id: "t1", title: "超限", estPomodoros: 9 }])), /任务记录/);
+  assert.throws(() => Store.validateBackupPayload(envelope([{ id: "t1", title: "为零", estPomodoros: 0 }])), /任务记录/);
+});
+
+test("v2.0: Focus session tagBreakdown aggregates into periodSummary and Markdown report", () => {
+  const state = Store.defaultState();
+  const day1 = new Date(2026, 11, 6, 9, 0, 0);
+  const day2 = new Date(2026, 11, 7, 14, 0, 0);
+  Store.recordFocus(state, 25, day1, "#编码");
+  Store.recordFocus(state, 25, day2, "#编码");
+  Store.recordFocus(state, 25, day2, "#阅读");
+
+  const report = Store.periodSummary(state, 7, day2);
+  assert.deepEqual(report.current.tagBreakdown, { "#编码": 50, "#阅读": 25 });
+
+  const md = Store.exportReportMarkdown(report);
+  assert.match(md, /## 专注标签分布/);
+  assert.match(md, /- #编码：50 分钟（67%）/);
+  assert.match(md, /- #阅读：25 分钟（33%）/);
+
+  const badBackup = {
+    format: Store.BACKUP_FORMAT,
+    state: { ...state, daily: { "2026-12-07": { minutes: 25, sessions: 1, tagBreakdown: { "#编码": -5 } } } },
+  };
+  assert.throws(() => Store.validateBackupPayload(badBackup), /专注日志/);
+});
+
+test("v2.0: AmbientMixer.fadeOutAndStop schedules smooth fade ramp and stops cleanly", async () => {
+  const ramps = [];
+  const stopTimes = [];
+  class FakeAudioContext {
+    constructor() { this.state = "running"; this.currentTime = 10; this.sampleRate = 24000; this.destination = {}; }
+    createGain() {
+      return {
+        gain: {
+          value: 0.25,
+          setValueAtTime() {},
+          cancelScheduledValues() {},
+          linearRampToValueAtTime(target, endTime) { ramps.push([target, endTime]); },
+          exponentialRampToValueAtTime() {},
+        },
+        connect() {}, disconnect() {},
+      };
+    }
+    createBiquadFilter() {
+      return { type: "lowpass", frequency: { value: 0 }, Q: { value: 0 }, connect() {}, disconnect() {} };
+    }
+    createBuffer(ch, len) {
+      const bufs = Array.from({ length: ch }, () => new Float32Array(len));
+      return { getChannelData: (index) => bufs[index] };
+    }
+    createBufferSource() {
+      return {
+        buffer: null, loop: false, connect() {}, disconnect() {},
+        start() {},
+        stop: (when) => stopTimes.push(when),
+      };
+    }
+    createOscillator() {
+      return { type: "sine", frequency: { value: 0 }, connect() {}, disconnect() {}, start() {}, stop() {} };
+    }
+  }
+  const mixer = new AmbientMixer({ AudioContext: FakeAudioContext });
+  assert.equal(mixer.fadeOutAndStop(6), false); // inactive no-op
+  assert.equal(await mixer.start(), true);
+  ramps.length = 0;
+  stopTimes.length = 0;
+
+  assert.equal(mixer.fadeOutAndStop(6), true);
+  assert.equal(mixer.active, false);
+  assert.equal(mixer.nodes.size, 0);
+  assert.ok(ramps.some(([target, endTime]) => target === 0 && endTime === 16));
+  assert.ok(stopTimes.length >= 2 && stopTimes.every((t) => Math.abs(t - 16.05) < 1e-6));
+});
+
+test("v2.0: breathingCue computes 4-4-4 restorative breath phases accurately", () => {
+  assert.deepEqual(breathingCue(0), { phase: "inhale", label: "吸气", seconds: 4, text: "吸气 4s" });
+  assert.deepEqual(breathingCue(3500), { phase: "inhale", label: "吸气", seconds: 1, text: "吸气 1s" });
+  assert.deepEqual(breathingCue(4000), { phase: "hold", label: "屏息", seconds: 4, text: "屏息 4s" });
+  assert.deepEqual(breathingCue(8000), { phase: "exhale", label: "呼气", seconds: 4, text: "呼气 4s" });
+  assert.deepEqual(breathingCue(11999), { phase: "exhale", label: "呼气", seconds: 1, text: "呼气 1s" });
+  assert.deepEqual(breathingCue(12000), { phase: "inhale", label: "吸气", seconds: 4, text: "吸气 4s" });
 });

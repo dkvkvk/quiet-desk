@@ -221,14 +221,14 @@
       return Object.values(this.levels).some((value) => value > 0);
     }
 
-    _ramp(param, target, now) {
+    _ramp(param, target, now, duration = FADE) {
       if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(now);
       else {
         const current = param.value;
         param.cancelScheduledValues(now);
         param.setValueAtTime(current, now);
       }
-      param.linearRampToValueAtTime(target, now + FADE);
+      param.linearRampToValueAtTime(target, now + duration);
     }
 
     async _ensureContext() {
@@ -339,6 +339,24 @@
         }
         this.nodes.delete(id);
       }
+    }
+
+    fadeOutAndStop(durationSec = 6) {
+      if (!this.active) return false;
+      const fade = Math.max(0.1, Number(durationSec) || 6);
+      this.active = false;
+      if (!this.context || !this.masterNode) return true;
+      const now = this.context.currentTime;
+      this._ramp(this.masterNode.gain, 0, now, fade);
+      for (const [id, entry] of this.nodes.entries()) {
+        this._ramp(entry.gain.gain, 0, now, fade);
+        try { entry.source.stop(now + fade + 0.05); } catch { /* already stopped */ }
+        for (const node of entry.extras || []) {
+          try { if (typeof node.stop === "function") node.stop(now + fade + 0.05); } catch { /* ignore */ }
+        }
+        this.nodes.delete(id);
+      }
+      return true;
     }
 
     async setTrackLevel(id, value) {

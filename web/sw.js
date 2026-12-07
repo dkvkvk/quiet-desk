@@ -1,4 +1,4 @@
-/* Pages stamps SHELL_REVISION with a digest of deployed assets. */
+/* Pages stamps the shell revision with a digest of the complete release. */
 const SHELL_REVISION = "1.0.0-dev";
 const scope = self.registration.scope;
 const cachePrefix = "quiet-desk-shell:" + scope + ":";
@@ -8,29 +8,27 @@ const shellFiles = [
   "audio-mixer.js", "timer.js", "store.js", "app.js",
 ];
 const urlFor = (path) => new URL(path, scope).href;
+const indexUrl = urlFor("index.html");
 const shellUrls = new Set(shellFiles.map(urlFor));
 
 self.addEventListener("install", (event) => {
-  event.waitUntil((async () => {
-    const cache = await caches.open(cacheName);
-    await Promise.all(shellFiles.map(async (path) => {
-      const response = await fetch(new Request(urlFor(path), { cache: "reload" }));
-      if (!response.ok) throw new Error("Failed to cache " + path);
-      await cache.put(urlFor(path), response);
-    }));
-  })());
+  event.waitUntil(caches.open(cacheName).then((cache) =>
+    cache.addAll([...shellUrls].map((url) => new Request(url, { cache: "reload" })))
+  ));
 });
 
 self.addEventListener("message", (event) => {
-  if (event.data && event.data.type === "SKIP_WAITING") {
-    self.skipWaiting();
+  if (event.data?.type === "SKIP_WAITING") {
+    event.waitUntil(self.skipWaiting());
   }
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((key) => key.startsWith(cachePrefix) && key !== cacheName).map((key) => caches.delete(key)));
+    await Promise.all(keys
+      .filter((key) => key.startsWith(cachePrefix) && key !== cacheName)
+      .map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
 });
@@ -39,11 +37,9 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (request.mode === "navigate" && url.href.startsWith(scope)) {
-    event.respondWith(caches.match(urlFor("index.html")).then((hit) => hit || fetch(request)));
-    return;
-  }
-  if (shellUrls.has(url.href)) {
-    event.respondWith(caches.match(url.href).then((hit) => hit || fetch(request)));
-  }
+  const shellUrl = request.mode === "navigate" && url.href.startsWith(scope) ? indexUrl : url.href;
+  if (!shellUrls.has(shellUrl)) return;
+  event.respondWith(caches.open(cacheName)
+    .then((cache) => cache.match(shellUrl))
+    .then((hit) => hit || fetch(request)));
 });

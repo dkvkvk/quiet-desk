@@ -77,13 +77,28 @@
           <button id="timer-skip" class="btn-quiet" type="button">跳过</button>
         </div>
 
+        <div class="focus-tag-row">
+          <span class="muted small">专注标签</span>
+          <div id="focus-tag-bar" class="focus-tag-bar" role="group" aria-label="专注标签"></div>
+        </div>
+
         <div class="tasks-section">
           <div class="sub-head">
             <h2 class="section-title">此刻专注</h2>
-            <span class="muted small">点击任务设为当前焦点</span>
+            <span class="muted small">点击任务设为焦点 · 点击🍅调预估</span>
           </div>
           <form id="task-form" class="inline-form">
             <input id="task-input" type="text" maxlength="160" placeholder="写下一件此刻要完成的事…" aria-label="新增专注任务" />
+            <select id="task-est-select" class="est-select" aria-label="预估番茄数" title="预估番茄数">
+              <option value="1">1🍅</option>
+              <option value="2" selected>2🍅</option>
+              <option value="3">3🍅</option>
+              <option value="4">4🍅</option>
+              <option value="5">5🍅</option>
+              <option value="6">6🍅</option>
+              <option value="7">7🍅</option>
+              <option value="8">8🍅</option>
+            </select>
             <button type="submit" class="btn-secondary">添加</button>
           </form>
           <ul id="task-list" class="item-list"></ul>
@@ -96,13 +111,32 @@
             <h2 id="mixer-heading" class="panel-title">声景调音台</h2>
             <p class="muted small">立体声实时合成 · 自由混音</p>
           </div>
-          <button id="mixer-power" class="btn-primary" type="button" aria-pressed="false">播放声景</button>
+          <div class="mixer-power-wrap">
+            <span id="audio-bars" class="audio-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            <button id="mixer-power" class="btn-primary" type="button" aria-pressed="false">播放声景</button>
+          </div>
         </div>
 
         <div class="master-row">
           <label for="master-volume">总音量</label>
           <input id="master-volume" class="quiet-slider" type="range" min="0" max="100" />
           <output id="master-volume-val">65%</output>
+        </div>
+
+        <div class="mixer-utils">
+          <div class="sleep-timer-wrap">
+            <select id="sleep-timer-select" class="compact-select" aria-label="定时渐弱">
+              <option value="0">定时渐弱：关闭</option>
+              <option value="15">定时渐弱：15 分钟</option>
+              <option value="30">定时渐弱：30 分钟</option>
+              <option value="60">定时渐弱：60 分钟</option>
+            </select>
+            <span id="sleep-timer-pill" class="pill sleep-pill" hidden></span>
+          </div>
+          <label class="link-toggle" title="开始专注时自动播放声景，进入休息时柔和静音">
+            <input id="mixer-auto-link" type="checkbox" />
+            <span>专注联动</span>
+          </label>
         </div>
 
         <div class="scene-bar" id="scene-bar" role="group" aria-label="一键声景预设"></div>
@@ -156,6 +190,7 @@
               </div>
             </div>
             <dl id="report-grid" class="report-grid"></dl>
+            <div id="tag-breakdown-box" class="tag-breakdown-box" aria-label="专注标签分布"></div>
           </div>
         </section>
       </div>
