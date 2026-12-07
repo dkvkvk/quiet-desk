@@ -184,6 +184,9 @@
         <section class="panel" aria-labelledby="backup-heading">
           <h2 id="backup-heading" class="panel-title">数据主权与加密备份</h2>
           <p class="muted small" style="margin-bottom: 16px;">零服务器、零账号。支持导出明文 JSON 或使用 <code>PBKDF2-SHA256 + AES-256-GCM</code> 端到端加密备份文件。</p>
+          <div class="inline-form" style="margin-bottom: 12px;">
+            <input id="backup-passphrase" type="password" autocomplete="off" placeholder="加密/解密口令（新建加密备份至少 8 位）" aria-label="备份加密或解密口令" />
+          </div>
           <div class="row">
             <button id="backup-plain-btn" class="btn-secondary" type="button">导出明文 JSON</button>
             <button id="backup-enc-btn" class="btn-primary" type="button">加密导出备份</button>

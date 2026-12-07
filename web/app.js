@@ -33,7 +33,7 @@
     (phase, minutes) => {
       if (phase === "focus") {
         Store.recordFocus(state, minutes);
-        Store.saveState(state);
+        persistState();
         if (state.settings.autoStopAmbient && mixer.active) {
           mixer.stop();
           renderMixerState();
@@ -55,6 +55,20 @@
     el.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
+  }
+
+  function persistState(options) {
+    const res = Store.saveState(state, options);
+    if (!res.ok) {
+      if (res.conflict) {
+        toast("检测到其他标签页已更新静案数据，为避免覆盖请刷新页面。");
+      } else if (res.error?.name === "QuotaExceededError") {
+        toast("本地存储空间已满，当前更改未能保存，请先导出备份。");
+      } else {
+        toast("保存本地数据失败，请检查浏览器存储权限。");
+      }
+    }
+    return res;
   }
 
   function downloadFile(text, filename, type = "text/plain;charset=utf-8") {
@@ -153,7 +167,7 @@
       btn.onclick = async () => {
         await mixer.applyScene(scene.levels, true);
         state.settings.levels = { ...mixer.levels };
-        Store.saveState(state);
+        persistState();
         renderMixerState();
         toast(`已切换声景：${scene.name}`);
       };
@@ -166,7 +180,7 @@
         del.setAttribute("aria-label", `删除声景 ${scene.name}`);
         del.onclick = () => {
           state.customScenes = state.customScenes.filter((item) => item.id !== scene.id);
-          Store.saveState(state);
+          persistState();
           renderScenes();
         };
         bar.append(del);
@@ -185,7 +199,7 @@
       top.className = "track-top";
       const labelWrap = document.createElement("div");
       labelWrap.className = "track-label";
-      labelWrap.innerHTML = TRACK_ICONS[track.id] || "";
+      labelWrap.innerHTML = Object.prototype.hasOwnProperty.call(TRACK_ICONS, track.id) ? TRACK_ICONS[track.id] : "";
       const title = document.createElement("strong");
       title.textContent = track.name;
       labelWrap.append(title);
@@ -209,7 +223,7 @@
         out.textContent = `${val}%`;
         await mixer.setTrackLevel(track.id, val);
         state.settings.levels = { ...mixer.levels };
-        Store.saveState(state);
+        persistState();
         renderMixerState();
       };
       card.append(top, desc, slider);
@@ -241,7 +255,7 @@
       check.setAttribute("aria-label", `完成任务 ${task.title}`);
       check.onchange = () => {
         task.done = check.checked;
-        Store.saveState(state);
+        persistState();
         renderTasks();
       };
       const titleBtn = document.createElement("button");
@@ -250,7 +264,7 @@
       titleBtn.textContent = task.title;
       titleBtn.onclick = () => {
         state.activeTaskId = task.id;
-        Store.saveState(state);
+        persistState();
         renderTasks();
         renderTimer();
       };
@@ -271,7 +285,7 @@
       del.onclick = () => {
         state.tasks = state.tasks.filter((item) => item.id !== task.id);
         if (state.activeTaskId === task.id) state.activeTaskId = state.tasks[0]?.id || "";
-        Store.saveState(state);
+        persistState();
         renderTasks();
         renderTimer();
       };
@@ -296,7 +310,7 @@
       check.onchange = () => {
         if (check.checked) habit.days[todayKey] = true;
         else delete habit.days[todayKey];
-        Store.saveState(state);
+        persistState();
         renderHabits();
         renderStats();
       };
@@ -314,7 +328,7 @@
       del.setAttribute("aria-label", `删除习惯 ${habit.name}`);
       del.onclick = () => {
         state.habits = state.habits.filter((item) => item.id !== habit.id);
-        Store.saveState(state);
+        persistState();
         renderHabits();
         renderStats();
       };
@@ -384,7 +398,7 @@
         run: async () => {
           await mixer.applyScene(scene.levels, true);
           state.settings.levels = { ...mixer.levels };
-          Store.saveState(state);
+          persistState();
           renderMixerState();
           toast(`已切换声景：${scene.name}`);
         },
@@ -452,7 +466,7 @@
         const [f, r] = btn.dataset.preset.split("/").map(Number);
         state.settings.focusMinutes = f;
         state.settings.breakMinutes = r;
-        Store.saveState(state);
+        persistState();
         if (!timer.running && timer.pausedMs === null) timer.reset();
         syncSettingsInputs();
         renderTimer();
@@ -464,7 +478,7 @@
         const val = Math.round(Number($(id).value));
         if (Number.isInteger(val) && val >= min && val <= max) {
           state.settings[key] = val;
-          Store.saveState(state);
+          persistState();
           if (!timer.running && timer.pausedMs === null) timer.reset();
           renderTimer();
           renderTasks();
@@ -479,12 +493,12 @@
 
     $("cfg-palette").onchange = () => {
       state.settings.palette = $("cfg-palette").value;
-      Store.saveState(state);
+      persistState();
       applyTheme();
     };
     $("cfg-auto-stop").onchange = () => {
       state.settings.autoStopAmbient = $("cfg-auto-stop").checked;
-      Store.saveState(state);
+      persistState();
     };
 
     $("mixer-power").onclick = async () => {
@@ -499,7 +513,7 @@
       $("master-volume-val").textContent = `${val}%`;
       mixer.setMasterVolume(val);
       state.settings.masterVolume = val;
-      Store.saveState(state);
+      persistState();
     };
     document.querySelectorAll(".view-tab").forEach((tab) => {
       tab.onclick = () => switchView(tab.dataset.view);
@@ -511,7 +525,7 @@
       if (!name) return;
       state.customScenes.push({ id: "scene-" + Date.now().toString(36), name: name.slice(0, 32), levels: { ...mixer.levels } });
       $("scene-name-input").value = "";
-      Store.saveState(state);
+      persistState();
       renderScenes();
       toast(`已保存声景「${name}」`);
     };
@@ -524,7 +538,7 @@
       state.tasks.unshift(task);
       state.activeTaskId = task.id;
       $("task-input").value = "";
-      Store.saveState(state);
+      persistState();
       renderTasks();
       renderTimer();
     };
@@ -535,7 +549,7 @@
       if (!name) return;
       state.habits.push({ id: "habit-" + Date.now().toString(36), name: name.slice(0, 60), days: {} });
       $("habit-input").value = "";
-      Store.saveState(state);
+      persistState();
       renderHabits();
       renderStats();
     };
@@ -559,15 +573,27 @@
       toast("明文备份已导出。");
     };
 
+    const clearPassphraseInput = () => {
+      const input = $("backup-passphrase");
+      if (input) input.value = "";
+    };
+
     $("backup-enc-btn").onclick = async () => {
+      let phrase = "";
       try {
-        const phrase = window.prompt("请输入备份加密口令（导入时需同一口令）：") || "";
+        phrase = $("backup-passphrase")?.value || "";
+        if (!phrase) {
+          phrase = window.prompt("请输入备份加密口令（至少 8 位，导入时需同一口令）：") || "";
+        }
         if (!phrase) return;
         const text = await Store.serializeBackup(state, phrase);
         downloadFile(text, `quiet-desk-backup-${Store.localDay()}.encrypted.json`, "application/json");
         toast("加密备份已导出（AES-256-GCM）。");
       } catch (err) {
         toast(`加密导出失败：${err.message}`);
+      } finally {
+        phrase = "";
+        clearPassphraseInput();
       }
     };
 
@@ -575,16 +601,37 @@
       const file = e.target.files?.[0];
       e.target.value = "";
       if (!file) return;
+      if (file.size > Store.MAX_BACKUP_BYTES) {
+        clearPassphraseInput();
+        toast("导入失败：备份文件超过 5 MiB 上限。");
+        return;
+      }
+      let phrase = "";
       try {
         const text = await file.text();
-        let phrase = "";
         try {
           if (JSON.parse(text.replace(/^\uFEFF/, ""))?.format === Store.ENCRYPTED_FORMAT) {
-            phrase = window.prompt("该备份已加密，请输入解密口令：") || "";
+            phrase = $("backup-passphrase")?.value || "";
+            if (!phrase) {
+              phrase = window.prompt("该备份已加密，请输入解密口令：") || "";
+            }
           }
         } catch { /* handled by parseBackup */ }
-        state = await Store.parseBackup(text, phrase);
-        Store.saveState(state);
+        const imported = await Store.parseBackup(text, phrase);
+        const focusDays = Object.keys(imported.daily).length;
+        const summary = [
+          "确认导入此备份并替换当前全部本地数据？",
+          `• 任务：${imported.tasks.length} 项`,
+          `• 微习惯：${imported.habits.length} 项`,
+          `• 自定义声景：${imported.customScenes.length} 个`,
+          `• 专注记录：${focusDays} 天`,
+        ].join("\n");
+        if (!window.confirm(summary)) {
+          toast("已取消导入备份。");
+          return;
+        }
+        state = imported;
+        persistState({ force: true });
         mixer.levels = { ...state.settings.levels };
         mixer.masterVolume = state.settings.masterVolume;
         applyTheme();
@@ -598,13 +645,16 @@
         toast("备份导入成功。");
       } catch (err) {
         toast(`导入失败：${err.message}`);
+      } finally {
+        phrase = "";
+        clearPassphraseInput();
       }
     };
 
     $("theme-btn").onclick = () => {
       const order = ["system", "light", "dark"];
       state.settings.theme = order[(order.indexOf(state.settings.theme) + 1) % order.length];
-      Store.saveState(state);
+      persistState();
       applyTheme();
     };
     $("zen-btn").onclick = () => setZen(!zenMode);
@@ -649,18 +699,62 @@
     setInterval(() => { timer.tick(); renderTimer(); }, 250);
     document.addEventListener("visibilitychange", () => { timer.tick(); renderTimer(); });
 
+    window.addEventListener("storage", (e) => {
+      if (e.key !== Store.STORAGE_KEY || !e.newValue) return;
+      try {
+        const incoming = JSON.parse(e.newValue);
+        if (Number.isInteger(incoming?._rev) && incoming._rev > (state._rev || 0)) {
+          toast("检测到其他标签页更新了静案数据，刷新页面可同步最新状态。");
+        }
+      } catch {
+        toast("检测到其他标签页修改了静案数据，建议刷新页面同步。");
+      }
+    });
+
     if ("serviceWorker" in navigator) {
-      let previous = navigator.serviceWorker.controller;
+      const hadController = Boolean(navigator.serviceWorker.controller);
       const bar = $("update-notice");
-      const onChange = () => {
-        const current = navigator.serviceWorker.controller;
-        if (current && previous && current !== previous) bar.hidden = false;
-        previous = current;
+      let waitingWorker = null;
+      let refreshing = false;
+
+      const showUpdate = (worker) => {
+        if (!worker || !hadController) return;
+        waitingWorker = worker;
+        bar.hidden = false;
       };
-      navigator.serviceWorker.addEventListener("controllerchange", onChange);
-      $("update-refresh-btn").onclick = () => window.location.reload();
+
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (!hadController || refreshing) return;
+        refreshing = true;
+        window.location.reload();
+      });
+
+      $("update-refresh-btn").onclick = () => {
+        if (timer.running) {
+          const ok = window.confirm("当前番茄钟正在计时中，立即刷新将中断本次专注。确定要刷新以应用新版本吗？");
+          if (!ok) return;
+        }
+        if (waitingWorker) {
+          waitingWorker.postMessage({ type: "SKIP_WAITING" });
+        } else {
+          window.location.reload();
+        }
+      };
+
       $("update-dismiss-btn").onclick = () => { bar.hidden = true; };
-      navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
+
+      navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then((reg) => {
+        if (reg.waiting) showUpdate(reg.waiting);
+        reg.addEventListener("updatefound", () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener("statechange", () => {
+            if (installing.state === "installed" && navigator.serviceWorker.controller) {
+              showUpdate(installing);
+            }
+          });
+        });
+      }).catch(() => {});
     }
   }
 
